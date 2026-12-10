@@ -28,3 +28,25 @@
 .motet-chat-composer [aria-pressed]:first-child {
   display: none;
 }
+
+/* A barely-there glow behind the new-conversation mark. It uses the theme's
+   primary text color, so it stays neutral in both obsidian and paper. */
+.motet-chat-welcome {
+  isolation: isolate;
+}
+
+.motet-chat-welcome::before {
+  content: '';
+  position: absolute;
+  top: -72px;
+  left: 50%;
+  width: 240px;
+  height: 240px;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--mt-text-primary) 0%, transparent 70%);
+  opacity: 0.04;
+  filter: blur(40px);
+  pointer-events: none;
+  z-index: -1;
+}

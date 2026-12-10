@@ -10,6 +10,7 @@ import {
   type ComposerModes,
 } from 'motet-ui'
 import { useEffect, useRef, useState } from 'react'
+import { ChatWelcome } from '@/components/empty-state'
 import { MODELS, toMotetParts } from '@/lib/chat'
 import { parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
@@ -72,11 +73,11 @@ export function Chat() {
       </header>
 
       <div ref={thread} className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8">
+        <div className="mx-auto flex min-h-full max-w-2xl flex-col gap-6 px-4 py-8">
           {messages.length === 0 && (
-            <p className="py-16 text-center text-sm text-[var(--mt-text-tertiary)]">
-              Ask something to start chatting with DeepSeek.
-            </p>
+            <div className="flex flex-1 items-center justify-center">
+              <ChatWelcome />
+            </div>
           )}
           {messages.map((message) => (
             <ChatMessage
