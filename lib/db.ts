@@ -1,0 +1,26 @@
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+let db: DatabaseSync | undefined
+
+/** Lazily opens the SQLite file so importing a route never touches the disk. */
+export function getDb(): DatabaseSync {
+  if (db) return db
+
+  const path = process.env.CHAT_DB_PATH || 'data/chat.db'
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+
+  db = new DatabaseSync(path)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chats (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      messages TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS chats_updated_at ON chats(updated_at DESC);
+  `)
+  return db
+}

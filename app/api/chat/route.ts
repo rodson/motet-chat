@@ -3,11 +3,14 @@ import {
   type DeepSeekLanguageModelChatOptions,
   type DeepSeekLanguageModelResponsesOptions,
 } from '@ai-sdk/deepseek'
-import { convertToModelMessages, streamText, type UIMessage } from 'ai'
-import { resolveModel } from '@/lib/chat'
+import { convertToModelMessages, generateId, streamText, type UIMessage } from 'ai'
+import { resolveModel } from '../../../lib/chat'
+import { finalizeMessages, parseChatId } from '../../../lib/history'
+import { saveChat } from '../../../lib/history-store'
 
 interface ChatRequest {
   messages: UIMessage[]
+  chatId?: unknown
   model?: string
   think?: boolean
   web?: boolean
@@ -28,9 +31,21 @@ const responseOptions = {
 }
 
 export async function POST(req: Request) {
-  const { messages: uiMessages, model, think, web }: ChatRequest = await req.json()
+  const { messages: uiMessages, chatId: chatIdRaw, model, think, web }: ChatRequest = await req.json()
+  const chatId = parseChatId(chatIdRaw)
+  if (!chatId) return Response.json({ error: 'Invalid chatId' }, { status: 400 })
+
   const messages = await convertToModelMessages(uiMessages)
   const thinking = { type: think === false ? 'disabled' : 'enabled' } as const
+  // originalMessages enables persistence mode (the response gets a stable id),
+  // and onEnd saves the updated list even when the client stopped the stream.
+  const streamOptions = (originalMessages: UIMessage[]) => ({
+    ...responseOptions,
+    originalMessages,
+    generateMessageId: generateId,
+    onEnd: ({ messages }: { messages: UIMessage[] }) =>
+      saveChat({ id: chatId, messages: finalizeMessages(messages) }),
+  })
 
   if (web) {
     // Web search is a provider-executed tool of the Responses API, supported
@@ -44,7 +59,7 @@ export async function POST(req: Request) {
         deepseek: { thinking } satisfies DeepSeekLanguageModelResponsesOptions,
       },
     })
-    return result.toUIMessageStreamResponse(responseOptions)
+    return result.toUIMessageStreamResponse(streamOptions(uiMessages))
   }
 
   const result = streamText({
@@ -55,5 +70,5 @@ export async function POST(req: Request) {
       deepseek: { thinking } satisfies DeepSeekLanguageModelChatOptions,
     },
   })
-  return result.toUIMessageStreamResponse(responseOptions)
+  return result.toUIMessageStreamResponse(streamOptions(uiMessages))
 }
