@@ -6,12 +6,19 @@ import { ChatWelcome } from './empty-state'
 const html = renderToStaticMarkup(createElement(ChatWelcome))
 
 describe('ChatWelcome', () => {
-  it('renders the welcome heading, subtitle and hint with a mark', () => {
+  it('renders the welcome heading and subtitle', () => {
     expect(html).toContain('<h2')
     expect(html).toContain('How can I help you today?')
     expect(html).toContain(
       'Chat with DeepSeek. Use Think for deeper reasoning, or Search for fresh answers from the web.',
     )
+  })
+
+  it('renders a larger logo mark without a frame', () => {
+    expect(html).toContain('<svg')
+    expect(html).toContain('width="32"')
+    expect(html).toContain('height="32"')
+    expect(html).not.toContain('--mt-border-')
   })
 
   it('is purely visual, with no interactive elements', () => {
@@ -21,6 +28,5 @@ describe('ChatWelcome', () => {
   it('uses theme tokens rather than hardcoded colors', () => {
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(|\b(white|black)\b/)
     expect(html).toContain('--mt-text-primary')
-    expect(html).toContain('--mt-border-')
   })
 })

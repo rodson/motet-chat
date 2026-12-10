@@ -11,6 +11,7 @@ import {
 } from 'motet-ui'
 import { useEffect, useRef, useState } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
+import { BrandLogo } from '@/components/brand'
 import { MODELS, toMotetParts } from '@/lib/chat'
 import { parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
@@ -56,7 +57,8 @@ export function Chat() {
   return (
     <MotetProvider theme={theme} className="flex h-dvh flex-col bg-[var(--mt-bg-canvas)]">
       <header className="flex items-center justify-between gap-3 border-b border-[var(--mt-border-subtle)] px-4 py-2.5">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <BrandLogo />
           <h1 className="text-sm font-semibold text-[var(--mt-text-primary)]">Motet Chat</h1>
           <SegmentedControl<MotetTheme>
             size="xs"
