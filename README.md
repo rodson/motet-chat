@@ -1,0 +1,50 @@
+**English** | [简体中文](./README.zh-CN.md)
+
+# motet-chat
+
+A minimal streaming chat app built with the AI components from [motet-ui](https://github.com/rodson/motet-ui), `useChat` from AI SDK 7, and `@ai-sdk/deepseek`. No client-side tool loop, no database, no sidebar — just a chat page and one API route.
+
+## Run it
+
+```bash
+cp .env.example .env.local   # fill in DEEPSEEK_API_KEY
+pnpm install
+pnpm dev
+```
+
+Open http://localhost:3000 . Without a key, the UI shows "DEEPSEEK_API_KEY is not set…".
+
+Other commands: `pnpm test` (unit tests for the mapper), `pnpm typecheck`, `pnpm build`.
+
+## How motet-ui is wired in
+
+Three steps, all in this repo:
+
+1. `pnpm add motet-ui`, then `@import 'motet-ui/styles.css'` once in [app/globals.css](app/globals.css), after `@import 'tailwindcss'`. Tailwind is optional, but if you use it, it must be v4.
+2. Wrap the page in [MotetProvider](components/chat.tsx) (equivalent to `<div className="motet" data-mt-theme="obsidian">`). All `--mt-*` design tokens and `.motet`-scoped styles only apply inside it.
+3. Import the chat components from `motet-ui`: `ChatMessage`, `PromptComposer`, `ModelSelector`. The key idea is that `ChatMessage` takes `parts` rather than a string: `text` / `reasoning` / `tool` / `code` / `sources` / `file` / `data`, each rendered by the matching library component (`reasoning` → `ThinkingAccordion`, `tool` → `ToolCallCard`).
+
+`UIMessage` from `useChat` is also an array of parts, so one mapping function connects them: `toMotetParts()` in [lib/chat.ts](lib/chat.ts) turns `text` and `reasoning` (using `state` for `thinking` / `done`) into `ChatMessagePart[]`.
+
+> Known issue (motet-ui 0.1.0): `.motet-animate-fade-in` animates `transform` in its keyframes, and a CSS animation outranks an inline style, so it overrides the inline `transform` floating-ui uses to position overlays. Menus from `ModelSelector` / `Select` end up in the top-left corner. [app/globals.css](app/globals.css) works around it by animating `translate` (which composes with `transform`) for portalled overlays. The proper fix in the library is to change the keyframes in `base.css`, or have `usePosition` use `left` / `top`.
+
+## The streaming path
+
+```
+PromptComposer → sendMessage() → POST /api/chat
+  → streamText({ model: deepseek(...) }) → toUIMessageStreamResponse()
+  → useChat updates messages incrementally → toMotetParts() → <ChatMessage streaming />
+```
+
+- [app/api/chat/route.ts](app/api/chat/route.ts): the API key only exists on the server. `convertToModelMessages` turns UI messages into model messages, and `toUIMessageStreamResponse` emits the SSE stream that `useChat` reads; `onError` turns failures (including a missing key) into a readable message. The system prompt asks the model to reply in the language of the question.
+- [components/chat.tsx](components/chat.tsx): `useChat()` posts to `/api/chat` by default. While `status` is `submitted` / `streaming`, the last assistant message gets `streaming`, so `ChatMessage` shows a trailing cursor and holds back its action bar; `stop()` is wired to the Stop button.
+- The two ids in `ModelSelector` are `deepseek-flash` (alias for the current V4.x Flash release) and `deepseek-v4-pro` (the old `deepseek-chat` / `deepseek-reasoner` aliases are retired); `resolveModel()` validates them on the server. Web search is documented as supported on V4 Pro, so `Search` always uses that model.
+- The three mode chips: `PromptComposer` always renders all three, `modes` is a required prop, and the library has no switch to hide an individual chip.
+  - `Think` → `think` in the request body, controlling `providerOptions.deepseek.thinking` (`thinking.type` on the chat endpoint, `reasoning.effort: none` to disable it on the Responses endpoint); reasoning streams into `ThinkingAccordion`.
+  - `Search` → `web` in the request body, using the Responses API (`deepseek.responses()` + `deepseek.tools.webSearch()`), because the chat endpoint drops provider-executed tools. Tool calls are mapped through `isToolUIPart` / `getToolName` into `tool` parts for `ToolCallCard`, and `source-url` from `sendSources: true` goes to `SourceCitations`.
+  - `Deep search` → DeepSeek has no matching "deep search" capability (`reasoningEffort` is thinking strength, not search), so it is removed from the page: [app/globals.css](app/globals.css) uses `display:none` on the first button in the chip group (also removing it from the tab order and the accessibility tree).
+- Theme switch: the header's `SegmentedControl` changes `MotetProvider`'s `theme` (`obsidian` / `paper`) and stores it under `motet-chat-theme` in localStorage. The server always renders Obsidian and syncs after hydration to avoid an attribute mismatch; portalled overlays copy the root's theme automatically.
+
+## Extending it into a real agent
+
+Web search is already a server-side tool (`webSearch`), and [lib/chat.ts](lib/chat.ts) already maps tool parts with `isToolUIPart` / `getToolName`. To add **your own tools**, follow the official [AI SDK guide](https://rodson.github.io/motet-ui/en/docs/ai-sdk/): add `tools` + `stopWhen: isStepCount(…)` to `streamText`, and those calls show up in `ToolCallCard` the same way; `source-url` → `SourceCitations` is already wired. For Markdown, pass your own renderer through `ChatMessage`'s `renderText` slot (the library bundles no Markdown renderer).
