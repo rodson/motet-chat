@@ -93,3 +93,47 @@ export function toChatSummary(row: ChatRow): ChatSummary | undefined {
     messageCount: messages.length,
   }
 }
+
+export type ChatGroupLabel = 'Today' | 'Previous 7 days' | 'Previous 30 days' | 'Older'
+
+/** One date section of the sidebar list. */
+export interface ChatGroup {
+  label: ChatGroupLabel
+  chats: ChatSummary[]
+}
+
+/** How many local calendar days back each section starts, newest first. */
+const GROUP_STARTS: ReadonlyArray<readonly [ChatGroupLabel, number]> = [
+  ['Today', 0],
+  ['Previous 7 days', 7],
+  ['Previous 30 days', 30],
+]
+
+/**
+ * Buckets chats by updatedAt into local-calendar sections, keeping input
+ * order inside each section and dropping empty ones. Future timestamps
+ * (server/browser clock skew) count as Today.
+ */
+export function groupChatsByDate(chats: ChatSummary[], now: number): ChatGroup[] {
+  const today = new Date(now)
+  // Let Date do the day arithmetic so DST-length days stay correct.
+  const starts = GROUP_STARTS.map(
+    ([label, daysBack]) =>
+      [
+        label,
+        new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime(),
+      ] as const,
+  )
+  const buckets = new Map<ChatGroupLabel, ChatSummary[]>()
+  for (const chat of chats) {
+    const label = starts.find(([, start]) => chat.updatedAt >= start)?.[0] ?? 'Older'
+    const bucket = buckets.get(label)
+    if (bucket) bucket.push(chat)
+    else buckets.set(label, [chat])
+  }
+  const order: ChatGroupLabel[] = ['Today', 'Previous 7 days', 'Previous 30 days', 'Older']
+  return order.flatMap((label) => {
+    const group = buckets.get(label)
+    return group ? [{ label, chats: group }] : []
+  })
+}

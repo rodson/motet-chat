@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { UIMessage } from 'ai'
-import { deriveTitle, finalizeMessages, parseChatId, parseStoredMessages, toChatSummary, type ChatRow } from './history'
+import {
+  deriveTitle,
+  finalizeMessages,
+  groupChatsByDate,
+  parseChatId,
+  parseStoredMessages,
+  toChatSummary,
+  type ChatRow,
+  type ChatSummary,
+} from './history'
 
 const user = (text: string): UIMessage => ({
   id: 'u1',
@@ -135,5 +144,53 @@ describe('finalizeMessages', () => {
       },
     ])
     expect(messages[0].parts[0]).toHaveProperty('state', 'streaming')
+  })
+})
+
+describe('groupChatsByDate', () => {
+  const now = new Date(2026, 11, 11, 15, 0).getTime()
+  const at = (id: string, date: Date): ChatSummary => ({
+    id,
+    title: id,
+    createdAt: 0,
+    updatedAt: date.getTime(),
+    messageCount: 1,
+  })
+  const labelOf = (date: Date) => groupChatsByDate([at('x', date)], now)[0].label
+
+  it('puts local midnight in Today and the instant before in Previous 7 days', () => {
+    expect(labelOf(new Date(2026, 11, 11, 0, 0))).toBe('Today')
+    expect(labelOf(new Date(2026, 11, 10, 23, 59, 59, 999))).toBe('Previous 7 days')
+  })
+
+  it('splits Previous 7 days from Previous 30 days at midnight seven days ago', () => {
+    expect(labelOf(new Date(2026, 11, 4, 0, 0))).toBe('Previous 7 days')
+    expect(labelOf(new Date(2026, 11, 3, 23, 59))).toBe('Previous 30 days')
+  })
+
+  it('splits Previous 30 days from Older at midnight thirty days ago', () => {
+    expect(labelOf(new Date(2026, 10, 11, 0, 0))).toBe('Previous 30 days')
+    expect(labelOf(new Date(2026, 10, 10, 23, 59))).toBe('Older')
+  })
+
+  it('treats a future timestamp as Today', () => {
+    expect(labelOf(new Date(2026, 11, 12, 9, 0))).toBe('Today')
+  })
+
+  it('keeps group order and input order, and omits empty groups', () => {
+    const groups = groupChatsByDate(
+      [
+        at('t1', new Date(2026, 11, 11, 14)),
+        at('t2', new Date(2026, 11, 11, 9)),
+        at('o1', new Date(2020, 0, 1)),
+      ],
+      now,
+    )
+    expect(groups.map((g) => g.label)).toEqual(['Today', 'Older'])
+    expect(groups[0].chats.map((c) => c.id)).toEqual(['t1', 't2'])
+  })
+
+  it('returns no groups for no chats', () => {
+    expect(groupChatsByDate([], now)).toEqual([])
   })
 })
