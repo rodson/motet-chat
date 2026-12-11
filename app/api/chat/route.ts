@@ -39,10 +39,14 @@ export async function POST(req: Request) {
   const thinking = { type: think === false ? 'disabled' : 'enabled' } as const
   // originalMessages enables persistence mode (the response gets a stable id),
   // and onEnd saves the updated list even when the client stopped the stream.
+  const startedAt = Date.now()
   const streamOptions = (originalMessages: UIMessage[]) => ({
     ...responseOptions,
     originalMessages,
     generateMessageId: generateId,
+    // The process block's header shows how long the turn worked.
+    messageMetadata: ({ part }: { part: { type: string } }) =>
+      part.type === 'finish' ? { durationSeconds: (Date.now() - startedAt) / 1000 } : undefined,
     onEnd: ({ messages }: { messages: UIMessage[] }) =>
       saveChat({ id: chatId, messages: finalizeMessages(messages) }),
   })

@@ -208,7 +208,7 @@ export function Chat() {
                   key={message.id}
                   id={message.id}
                   role={message.role === 'user' ? 'user' : 'assistant'}
-                  parts={toMotetParts(message)}
+                  parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
                   modelName={message.role === 'assistant' ? modelName : undefined}
                   streaming={busy && message.role === 'assistant' && message.id === lastId}
                 />

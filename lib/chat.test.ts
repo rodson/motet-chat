@@ -2,94 +2,176 @@ import { describe, expect, it } from 'vitest'
 import type { UIMessage } from 'ai'
 import { toMotetParts, resolveModel, MODELS } from './chat'
 
+const message = (parts: unknown[], metadata?: unknown): UIMessage =>
+  ({ id: 'a1', role: 'assistant', parts, metadata }) as unknown as UIMessage
+
+const text = (value: string) => ({ type: 'text', text: value })
+const reasoning = (value: string, state: 'streaming' | 'done' = 'done', id = 'r1') => ({
+  type: 'reasoning', id, text: value, state,
+})
+const search = (queries: string[], toolCallId = 'c1') => ({
+  type: 'dynamic-tool', toolName: 'webSearch', toolCallId, state: 'output-available', input: {},
+  output: { status: 'completed', action: { type: 'search', queries } }, providerExecuted: true,
+})
+const open = (url: string, toolCallId = 'c2') => ({
+  type: 'dynamic-tool', toolName: 'webSearch', toolCallId, state: 'output-available', input: {},
+  output: { status: 'completed', action: { type: 'open_page', url } }, providerExecuted: true,
+})
+
+const stepsOf = (parts: unknown[], streaming = false) => {
+  const block = toMotetParts(message(parts), { streaming }).find((part) => part.type === 'process')
+  return block?.type === 'process' ? block.steps : undefined
+}
+
 describe('toMotetParts', () => {
-  it('maps text parts in order and ignores parts Motet cannot draw', () => {
-    const message: UIMessage = {
-      id: 'a1',
-      role: 'assistant',
-      parts: [
-        { type: 'text', text: 'First line' },
-        { type: 'step-start' },
-        { type: 'text', text: 'Second line', state: 'streaming' },
-      ],
-    }
-
-    expect(toMotetParts(message)).toEqual([
-      { type: 'text', text: 'First line' },
-      { type: 'text', text: 'Second line' },
+  it('keeps a user message as its text parts', () => {
+    const user = { id: 'u1', role: 'user', parts: [text('one'), text('two')] } as unknown as UIMessage
+    expect(toMotetParts(user, { streaming: false })).toEqual([
+      { type: 'text', text: 'one' },
+      { type: 'text', text: 'two' },
     ])
   })
 
-  it('maps reasoning parts with their streaming state', () => {
-    const message: UIMessage = {
-      id: 'a2',
-      role: 'assistant',
-      parts: [
-        { type: 'reasoning', text: 'Let me think', state: 'streaming' },
-        { type: 'reasoning', text: 'Done thinking', state: 'done' },
-      ],
-    }
-
-    expect(toMotetParts(message)).toEqual([
-      { type: 'reasoning', status: 'thinking', text: 'Let me think' },
-      { type: 'reasoning', status: 'done', text: 'Done thinking' },
+  it('leaves a turn without reasoning or tools as plain text', () => {
+    expect(toMotetParts(message([text('one'), { type: 'step-start' }, text('two')]), { streaming: false })).toEqual([
+      { type: 'text', text: 'one' },
+      { type: 'text', text: 'two' },
     ])
   })
 
-  it('maps a web search tool call to a search tool part', () => {
-    const message: UIMessage = {
-      id: 'a3',
-      role: 'assistant',
-      parts: [
-        {
-          type: 'dynamic-tool',
-          toolName: 'webSearch',
-          toolCallId: 'call-1',
-          title: 'Searching the web',
-          state: 'output-available',
-          input: {},
-          output: { status: 'completed' },
-          providerExecuted: true,
-        },
-      ],
-    }
-
-    expect(toMotetParts(message)).toEqual([
+  it('puts one process part first, then the answer and the sources', () => {
+    const parts = [
+      { type: 'step-start' },
+      reasoning('Let me look'),
+      search(['nba games today', 'ws_call_id=call_1']),
+      open('https://www.nba.com/games#ws_call_id=call_2'),
+      text('Thirteen games.'),
+      { type: 'source-url', sourceId: 's1', url: 'https://example.com/a', title: 'A' },
+    ]
+    expect(toMotetParts(message(parts, { durationSeconds: 47.2 }), { streaming: false })).toEqual([
       {
-        type: 'tool',
-        tool: {
-          id: 'call-1',
-          name: 'webSearch',
-          description: 'Searching the web',
-          kind: 'search',
-          status: 'success',
-          input: '{}',
-          output: '{\n  "status": "completed"\n}',
-        },
-      },
-    ])
-  })
-
-  it('gathers source-url parts into one sources part after the answer', () => {
-    const message: UIMessage = {
-      id: 'a4',
-      role: 'assistant',
-      parts: [
-        { type: 'text', text: 'The answer' },
-        { type: 'source-url', sourceId: 's1', url: 'https://example.com/a', title: 'A' },
-        { type: 'source-url', sourceId: 's2', url: 'https://example.com/b' },
-      ],
-    }
-
-    expect(toMotetParts(message)).toEqual([
-      { type: 'text', text: 'The answer' },
-      {
-        type: 'sources',
-        sources: [
-          { id: 's1', title: 'A', url: 'https://example.com/a' },
-          { id: 's2', title: 'https://example.com/b', url: 'https://example.com/b' },
+        type: 'process',
+        status: 'done',
+        durationSeconds: 47.2,
+        steps: [
+          { id: 'r1', kind: 'thinking', label: 'Thought: Let me look', detail: 'Let me look' },
+          { id: 'c1-q0', kind: 'search', label: 'Searched the web: nba games today' },
+          { id: 'c2', kind: 'open', label: 'Opened a page: https://www.nba.com/games' },
         ],
       },
+      { type: 'text', text: 'Thirteen games.' },
+      { type: 'sources', sources: [{ id: 's1', title: 'A', url: 'https://example.com/a' }] },
+    ])
+  })
+
+  it('marks the block running while the turn streams, whatever the steps say', () => {
+    const parts = [reasoning('Done thinking'), text('Answer')]
+    expect(toMotetParts(message(parts), { streaming: true })[0]).toMatchObject({ type: 'process', status: 'running' })
+    expect(toMotetParts(message(parts), { streaming: false })[0]).toMatchObject({ status: 'done' })
+  })
+
+  it('reads the duration from message metadata and ignores anything else', () => {
+    const block = (metadata: unknown) => toMotetParts(message([reasoning('x'), text('y')], metadata), { streaming: false })[0]
+    expect(block({ durationSeconds: 0 })).toMatchObject({ durationSeconds: 0 })
+    expect(block({ durationSeconds: 12.5 })).toMatchObject({ durationSeconds: 12.5 })
+    expect(block({})).toMatchObject({ durationSeconds: null })
+    expect(block({ durationSeconds: '12' })).toMatchObject({ durationSeconds: null })
+    expect(block({ durationSeconds: -1 })).toMatchObject({ durationSeconds: null })
+    expect(block({ durationSeconds: Number.NaN })).toMatchObject({ durationSeconds: null })
+    expect(block(undefined)).toMatchObject({ durationSeconds: null })
+  })
+
+  it('keeps narration as a note and the last non-empty text as the answer', () => {
+    const parts = [reasoning('a'), text('Looking it up.'), search(['x']), text(''), text('Done.')]
+    expect(toMotetParts(message(parts), { streaming: false })).toEqual([
+      {
+        type: 'process',
+        status: 'done',
+        durationSeconds: null,
+        steps: [
+          { id: 'r1', kind: 'thinking', label: 'Thought: a', detail: 'a' },
+          { id: 'note-1', kind: 'note', label: 'Looking it up.' },
+          { id: 'c1-q0', kind: 'search', label: 'Searched the web: x' },
+        ],
+      },
+      { type: 'text', text: 'Done.' },
+    ])
+  })
+
+  it('folds steps that arrive after the answer into the same block', () => {
+    expect(toMotetParts(message([text('Looking it up.'), search(['x'])]), { streaming: false })).toEqual([
+      {
+        type: 'process',
+        status: 'done',
+        durationSeconds: null,
+        steps: [{ id: 'c1-q0', kind: 'search', label: 'Searched the web: x' }],
+      },
+      { type: 'text', text: 'Looking it up.' },
+    ])
+  })
+
+  it('keeps a turn stopped before it answered as a block with no answer and no blank rows', () => {
+    const parts = [reasoning('', 'streaming', 'r0'), text('   '), reasoning('Real thought'), text('')]
+    expect(toMotetParts(message(parts), { streaming: false })).toEqual([
+      {
+        type: 'process',
+        status: 'done',
+        durationSeconds: null,
+        steps: [{ id: 'r1', kind: 'thinking', label: 'Thought: Real thought', detail: 'Real thought' }],
+      },
+    ])
+  })
+
+  it('labels a long thought with its first line and keeps the whole text as detail', () => {
+    const long = 'First line\nstill the first line\n\nSecond paragraph.'
+    expect(stepsOf([reasoning(long), text('Answer')])).toEqual([
+      { id: 'r1', kind: 'thinking', label: 'Thought: First line still the first line', detail: long },
+    ])
+  })
+
+  it('gives a single-paragraph thought its full text as its body', () => {
+    const long = 'One paragraph that runs on and on, with no blank line anywhere in it, far past the width of a row.'
+    expect(stepsOf([reasoning(long), text('Answer')])).toEqual([
+      { id: 'r1', kind: 'thinking', label: `Thought: ${long}`, detail: long },
+    ])
+  })
+
+  it('marks a streaming thought as running', () => {
+    expect(stepsOf([reasoning('Thinking', 'streaming')])).toEqual([
+      { id: 'r1', kind: 'thinking', label: 'Thought: Thinking', detail: 'Thinking', status: 'running' },
+    ])
+  })
+
+  it('skips junk queries and strips only the ws_call_id fragment', () => {
+    const parts = [
+      search(['a', 'ws_call_id=call_1']),
+      open('https://x.test/p#ws_call_id=call_2'),
+      open('https://x.test/q#top', 'c3'),
+    ]
+    expect(stepsOf(parts)?.map((step) => step.label)).toEqual([
+      'Searched the web: a',
+      'Opened a page: https://x.test/p',
+      'Opened a page: https://x.test/q#top',
+    ])
+  })
+
+  it('reads the action from callProviderMetadata while there is no output yet', () => {
+    const pending = {
+      type: 'dynamic-tool', toolName: 'webSearch', toolCallId: 'c4', state: 'input-available', input: {},
+      callProviderMetadata: { deepseek: { webSearchCall: { action: { type: 'search', queries: ['x', 'ws_call_id=call_4'] } } } },
+      providerExecuted: true,
+    }
+    expect(stepsOf([pending])).toEqual([{ id: 'c4-q0', kind: 'search', label: 'Searched the web: x', status: 'running' }])
+  })
+
+  it('falls back to a generic row for other tools, and marks failures', () => {
+    const lookup = { type: 'dynamic-tool', toolName: 'lookup', toolCallId: 'c9', state: 'output-available', input: { id: 7 }, output: { ok: true } }
+    const failed = { type: 'dynamic-tool', toolName: 'webSearch', toolCallId: 'c8', state: 'output-error', input: {}, errorText: 'boom' }
+    const failedSearch = { ...search(['y'], 'c7'), output: { status: 'failed', action: { type: 'search', queries: ['y'] } } }
+    expect(stepsOf([lookup, failed, failedSearch])).toEqual([
+      { id: 'c9', kind: 'tool', label: 'Ran lookup', detail: '{\n  "input": {\n    "id": 7\n  },\n  "output": {\n    "ok": true\n  }\n}' },
+      { id: 'c8', kind: 'tool', label: 'Ran webSearch', detail: 'boom', status: 'error' },
+      { id: 'c7-q0', kind: 'search', label: 'Searched the web: y', status: 'error' },
     ])
   })
 })

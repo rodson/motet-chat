@@ -8,6 +8,7 @@ const { streamText, captured } = vi.hoisted(() => ({
     sendSources: boolean
     onEnd: (event: { messages: UIMessage[] }) => void
     generateMessageId?: () => string
+    messageMetadata?: (options: { part: { type: string } }) => unknown
   }>,
 }))
 
@@ -125,5 +126,15 @@ describe('POST /api/chat persistence', () => {
 
     expect(captured[0].originalMessages).toEqual(messages)
     expect(typeof captured[0].onEnd).toBe('function')
+  })
+
+  it('stamps the turn duration on the finish event only', async () => {
+    await route.POST(post({ chatId, messages }))
+
+    const messageMetadata = captured[0].messageMetadata
+    expect(typeof messageMetadata).toBe('function')
+    expect(messageMetadata?.({ part: { type: 'finish' } })).toEqual({ durationSeconds: expect.any(Number) })
+    expect(messageMetadata?.({ part: { type: 'start' } })).toBeUndefined()
+    expect(messageMetadata?.({ part: { type: 'text-delta' } })).toBeUndefined()
   })
 })

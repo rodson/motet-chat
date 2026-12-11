@@ -6,3 +6,5 @@ minimumReleaseAgeExclude:
   - '@ai-sdk/react@4.0.199'
   - ai@7.1.4
   - motet-ui@0.1.0
+overrides:
+  motet-ui: link:../motet-ui/packages/motet-ui
