@@ -6,3 +6,8 @@ export const STORAGE_KEY = 'motet-chat-theme'
 export function parseTheme(value: unknown): MotetTheme {
   return value === 'paper' ? 'paper' : 'obsidian'
 }
+
+/** The theme the toggle switches to. */
+export function nextTheme(theme: MotetTheme): MotetTheme {
+  return theme === 'obsidian' ? 'paper' : 'obsidian'
+}

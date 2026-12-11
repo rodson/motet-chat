@@ -45,7 +45,7 @@ PromptComposer → sendMessage() → POST /api/chat (chatId in body)
   - `Think` → `think` in the request body, controlling `providerOptions.deepseek.thinking` (`thinking.type` on the chat endpoint, `reasoning.effort: none` to disable it on the Responses endpoint); reasoning streams into `ThinkingAccordion`.
   - `Search` → `web` in the request body, using the Responses API (`deepseek.responses()` + `deepseek.tools.webSearch()`), because the chat endpoint drops provider-executed tools. Tool calls are mapped through `isToolUIPart` / `getToolName` into `tool` parts for `ToolCallCard`, and `source-url` from `sendSources: true` goes to `SourceCitations`.
   - `Deep search` → DeepSeek has no matching "deep search" capability (`reasoningEffort` is thinking strength, not search), so it is removed from the page: [app/globals.css](app/globals.css) uses `display:none` on the first button in the chip group (also removing it from the tab order and the accessibility tree).
-- Theme switch: the header's `SegmentedControl` changes `MotetProvider`'s `theme` (`obsidian` / `paper`) and stores it under `motet-chat-theme` in localStorage. The server always renders Obsidian and syncs after hydration to avoid an attribute mismatch; portalled overlays copy the root's theme automatically.
+- Theme switch: the sun/moon button in the sidebar footer toggles `MotetProvider`'s `theme` (`obsidian` / `paper`) and stores it under `motet-chat-theme` in localStorage. The server always renders Obsidian and syncs after hydration to avoid an attribute mismatch; portalled overlays copy the root's theme automatically.
 
 ## Conversation history
 

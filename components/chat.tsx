@@ -6,7 +6,6 @@ import {
   ModelSelector,
   MotetProvider,
   PromptComposer,
-  SegmentedControl,
   type ComposerModes,
 } from 'motet-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -16,7 +15,7 @@ import { ChatHistory } from './chat-history'
 import { MODELS, toMotetParts } from '@/lib/chat'
 import { canDeleteChat, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
-import { parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
+import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
 export function Chat() {
   const { messages, sendMessage, setMessages, status, stop, clearError, error } = useChat()
@@ -153,9 +152,11 @@ export function Chat() {
             activeId={activeId}
             loading={historyLoading}
             error={historyError}
+            theme={theme}
             onNew={newChat}
             onSelect={(id) => void selectChat(id)}
             onDelete={(id) => void removeChat(id)}
+            onToggleTheme={() => changeTheme(nextTheme(theme))}
           />
         </div>
 
@@ -172,16 +173,6 @@ export function Chat() {
               </button>
               <BrandLogo />
               <h1 className="text-sm font-semibold text-[var(--mt-text-primary)]">Motet Chat</h1>
-              <SegmentedControl<MotetTheme>
-                size="xs"
-                aria-label="Theme"
-                value={theme}
-                onChange={changeTheme}
-                options={[
-                  { value: 'obsidian', label: 'Dark' },
-                  { value: 'paper', label: 'Light' },
-                ]}
-              />
             </div>
             <ModelSelector models={MODELS} value={model} onChange={setModel} align="right" compact />
           </header>

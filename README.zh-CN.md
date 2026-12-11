@@ -45,7 +45,7 @@ PromptComposer → sendMessage() → POST /api/chat（请求体带 chatId）
   - `Think` → 请求体 `think`，控制 `providerOptions.deepseek.thinking`（chat 端点写 `thinking.type`，Responses 端点写 `reasoning.effort: none` 表示关闭）；推理流实时进 `ThinkingAccordion`。
   - `Search` → 请求体 `web`，走 Responses API（`deepseek.responses()` + `deepseek.tools.webSearch()`），因为 chat 端点会丢弃服务端工具；工具调用经 `isToolUIPart` / `getToolName` 映射成 `tool` part 交给 `ToolCallCard`，`sendSources: true` 的 `source-url` 交给 `SourceCitations`。
   - `Deep search` → DeepSeek 没有对应的「深度搜索」能力（`reasoningEffort` 只是思考强度），按「不支持就去掉」从页面移除：[app/globals.css](app/globals.css) 用 `display:none` 隐藏 chip 组的第一个按钮（同时移出 tab 顺序和无障碍树）。
-- 主题切换：header 里的 `SegmentedControl` 改 `MotetProvider` 的 `theme`（`obsidian` / `paper`），存到 localStorage 的 `motet-chat-theme`。服务端固定渲染 Obsidian，hydration 后才同步，避免属性不匹配；portal 浮层会自动复制根的主题。
+- 主题切换：侧边栏底部卡片里的太阳/月亮按钮切换 `MotetProvider` 的 `theme`（`obsidian` / `paper`），存到 localStorage 的 `motet-chat-theme`。服务端固定渲染 Obsidian，hydration 后才同步，避免属性不匹配；portal 浮层会自动复制根的主题。
 
 ## 历史会话
 

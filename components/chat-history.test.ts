@@ -5,26 +5,38 @@ import { ChatHistory, type ChatHistoryProps } from './chat-history'
 import type { ChatSummary } from '../lib/history'
 
 const chats: ChatSummary[] = [
-  { id: 'c1', title: 'First topic', createdAt: 1, updatedAt: 2, messageCount: 2 },
+  // Today
+  { id: 'c1', title: 'First topic', createdAt: 1, updatedAt: Date.now(), messageCount: 2 },
+  // Older
   { id: 'c2', title: 'Second topic', createdAt: 3, updatedAt: 4, messageCount: 1 },
 ]
 
 const props: ChatHistoryProps = {
   chats,
   activeId: 'c1',
+  theme: 'obsidian',
   onNew: () => {},
   onSelect: () => {},
   onDelete: () => {},
+  onToggleTheme: () => {},
 }
 const html = renderToStaticMarkup(createElement(ChatHistory, props))
 
 describe('ChatHistory', () => {
-  it('renders the new-chat button, heading, titles and message counts', () => {
+  it('renders the new-chat button and titles, without the old Recent heading or counts', () => {
     expect(html).toContain('New chat')
-    expect(html).toContain('Recent')
     expect(html).toContain('First topic')
     expect(html).toContain('Second topic')
-    expect(html).toContain('2 messages')
+    expect(html).not.toContain('Recent')
+    expect(html).not.toContain('2 messages')
+  })
+
+  it('groups conversations under date labels in order, hiding empty groups', () => {
+    expect(html).toContain('Today')
+    expect(html.indexOf('Today')).toBeLessThan(html.indexOf('First topic'))
+    expect(html.indexOf('First topic')).toBeLessThan(html.indexOf('Older'))
+    expect(html.indexOf('Older')).toBeLessThan(html.indexOf('Second topic'))
+    expect(html).not.toContain('Previous 7 days')
   })
 
   it('marks only the active conversation', () => {
@@ -34,6 +46,28 @@ describe('ChatHistory', () => {
   it('gives each conversation a labelled delete button', () => {
     expect(html).toContain('aria-label="Delete First topic"')
     expect(html).toContain('aria-label="Delete Second topic"')
+  })
+
+  it('keeps delete reachable on hover, keyboard focus and touch screens', () => {
+    expect(html).toContain('group-hover:flex')
+    expect(html).toContain('group-has-[:focus-visible]:flex')
+    expect(html).toContain('[@media(hover:none)]:flex')
+  })
+
+  it('takes the hidden delete button out of layout so titles use the full row', () => {
+    const deleteTag = html.match(/<button[^>]*aria-label="Delete First topic"[^>]*>/)?.[0]
+    expect(deleteTag).toMatch(/class="[^"]*(?<![:\w-])hidden\b/)
+    expect(deleteTag).not.toContain('opacity-0')
+  })
+
+  it('truncates long titles on one line', () => {
+    const long = '长'.repeat(200)
+    const out = renderToStaticMarkup(
+      createElement(ChatHistory, { ...props, chats: [{ ...chats[0], title: long }] }),
+    )
+    expect(out).toMatch(new RegExp(`class="[^"]*\\btruncate\\b[^"]*">${long}<`))
+    const selectTag = out.match(/<button[^>]*aria-current="true"[^>]*>/)?.[0]
+    expect(selectTag).toMatch(/\bmin-w-0\b/)
   })
 
   it('shows the empty, loading and error states', () => {
@@ -53,6 +87,27 @@ describe('ChatHistory', () => {
   it('uses theme tokens rather than hardcoded colors', () => {
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(|\b(white|black)\b/)
     expect(html).toContain('--mt-text-primary')
+  })
+})
+
+describe('ChatHistory footer', () => {
+  it('shows the footer card with a theme toggle labelled for the next theme', () => {
+    expect(html).toContain('Motet Chat')
+    expect(html).toContain('Local history')
+    expect(html).not.toContain('DeepSeek ·')
+    expect(html).toContain('aria-label="Switch to light theme"')
+    const paper = renderToStaticMarkup(createElement(ChatHistory, { ...props, theme: 'paper' }))
+    expect(paper).toContain('aria-label="Switch to dark theme"')
+  })
+
+  it.each<[string, Partial<ChatHistoryProps>]>([
+    ['loading', { loading: true }],
+    ['empty', { chats: [] }],
+    ['error', { error: 'Could not load history' }],
+  ])('keeps the footer and theme toggle in the %s state', (_, extra) => {
+    const out = renderToStaticMarkup(createElement(ChatHistory, { ...props, ...extra }))
+    expect(out).toContain('Local history')
+    expect(out).toContain('aria-label="Switch to light theme"')
   })
 })
 

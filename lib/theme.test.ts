@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { STORAGE_KEY, parseTheme } from './theme'
+import { STORAGE_KEY, nextTheme, parseTheme } from './theme'
 
 describe('parseTheme', () => {
   it('accepts the two Motet themes', () => {
@@ -15,5 +15,12 @@ describe('parseTheme', () => {
 
   it('uses a namespaced storage key', () => {
     expect(STORAGE_KEY).toBe('motet-chat-theme')
+  })
+})
+
+describe('nextTheme', () => {
+  it('flips between the two Motet themes', () => {
+    expect(nextTheme('obsidian')).toBe('paper')
+    expect(nextTheme('paper')).toBe('obsidian')
   })
 })
