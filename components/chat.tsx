@@ -162,7 +162,7 @@ export function Chat() {
             aria-label="Close history"
             data-sidebar-backdrop
             onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 z-40 border-0 bg-[var(--mt-bg-canvas)]/70 md:hidden"
+            className="fixed inset-0 z-40 cursor-pointer border-0 bg-[var(--mt-bg-canvas)]/70 md:hidden"
           />
         )}
         <div className={`${sidebarOpen ? 'fixed inset-y-0 left-0 z-50' : 'hidden'} md:static md:block`}>

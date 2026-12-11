@@ -73,6 +73,19 @@ describe('ChatHistory', () => {
     expect(html.match(/focus-visible:outline-2/g)).toHaveLength(6)
   })
 
+  it('shows the pointer cursor on every interactive sidebar control', () => {
+    expect(html.match(/cursor-pointer/g)).toHaveLength(6)
+  })
+
+  it('uses an AA-contrast token for group labels and the footer subtitle', () => {
+    const groupHeading = html.match(/<h2[^>]*>/)?.[0]
+    expect(groupHeading).toContain('--mt-text-secondary')
+    expect(groupHeading).not.toContain('--mt-text-tertiary')
+    const subtitle = html.match(/<p[^>]*font-mono[^>]*>/)?.[0]
+    expect(subtitle).toContain('--mt-text-secondary')
+    expect(subtitle).not.toContain('--mt-text-tertiary')
+  })
+
   it('truncates long titles on one line', () => {
     const long = '长'.repeat(200)
     const out = renderToStaticMarkup(

@@ -17,8 +17,8 @@ export interface ChatHistoryProps {
   onToggleTheme: () => void
 }
 
-const FOCUS_RING =
-  'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)]'
+const CONTROL_STYLES =
+  'cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)]'
 
 /** The sidebar: new conversation, date-grouped history, and the theme footer. */
 export function ChatHistory({
@@ -39,7 +39,7 @@ export function ChatHistory({
       <button
         type="button"
         onClick={onNew}
-        className={`flex w-full items-center gap-2 rounded-full border border-[var(--mt-border-default)] bg-[var(--mt-bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--mt-text-primary)] transition-colors hover:bg-[var(--mt-bg-hover)] ${FOCUS_RING}`}
+        className={`flex w-full items-center gap-2 rounded-full border border-[var(--mt-border-default)] bg-[var(--mt-bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--mt-text-primary)] transition-colors hover:bg-[var(--mt-bg-hover)] ${CONTROL_STYLES}`}
       >
         <PlusIcon />
         New chat
@@ -59,7 +59,7 @@ export function ChatHistory({
         ) : (
           groupChatsByDate(chats, Date.now()).map((group) => (
             <section key={group.label} className="mt-5 first:mt-1">
-              <h2 className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--mt-text-tertiary)]">
+              <h2 className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--mt-text-secondary)]">
                 {group.label}
               </h2>
               <ul className="flex flex-col gap-0.5">
@@ -76,7 +76,7 @@ export function ChatHistory({
                         type="button"
                         onClick={() => onSelect(chat.id)}
                         aria-current={active ? 'true' : undefined}
-                        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left group-hover:pr-9 group-has-[:focus-visible]:pr-9 [@media(hover:none)]:pr-9 ${FOCUS_RING}`}
+                        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left group-hover:pr-9 group-has-[:focus-visible]:pr-9 [@media(hover:none)]:pr-9 ${CONTROL_STYLES}`}
                       >
                         <BubbleIcon className="shrink-0 text-[var(--mt-text-tertiary)]" />
                         <span
@@ -93,7 +93,7 @@ export function ChatHistory({
                         type="button"
                         aria-label={`Delete ${chat.title}`}
                         onClick={() => onDelete(chat.id)}
-                        className={`absolute right-1 flex shrink-0 items-center justify-center rounded-md p-1.5 text-[var(--mt-text-tertiary)] opacity-0 transition-opacity hover:text-[var(--mt-status-danger)] group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100 ${FOCUS_RING}`}
+                        className={`absolute right-1 flex shrink-0 items-center justify-center rounded-md p-1.5 text-[var(--mt-text-tertiary)] opacity-0 transition-opacity hover:text-[var(--mt-status-danger)] group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100 ${CONTROL_STYLES}`}
                       >
                         <TrashIcon />
                       </button>
@@ -112,14 +112,14 @@ export function ChatHistory({
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-[var(--mt-text-primary)]">Motet Chat</p>
-          <p className="truncate font-mono text-xs text-[var(--mt-text-tertiary)]">Local history</p>
+          <p className="truncate font-mono text-xs text-[var(--mt-text-secondary)]">Local history</p>
         </div>
         <button
           type="button"
           aria-label={toggleLabel}
           title={toggleLabel}
           onClick={onToggleTheme}
-          className={`shrink-0 rounded-md p-1.5 text-[var(--mt-text-tertiary)] transition-colors hover:bg-[var(--mt-bg-hover)] hover:text-[var(--mt-text-primary)] ${FOCUS_RING}`}
+          className={`shrink-0 rounded-md p-1.5 text-[var(--mt-text-tertiary)] transition-colors hover:bg-[var(--mt-bg-hover)] hover:text-[var(--mt-text-primary)] ${CONTROL_STYLES}`}
         >
           {theme === 'obsidian' ? <SunIcon /> : <MoonIcon />}
         </button>
