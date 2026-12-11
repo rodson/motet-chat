@@ -26,6 +26,8 @@ pnpm dev
 2. 用 [MotetProvider](components/chat.tsx) 包住页面（等价于 `<div className="motet" data-mt-theme="obsidian">`）。所有 `--mt-*` 设计令牌和 `.motet` 作用域样式只在它内部生效。
 3. 聊天组件从 `motet-ui` 引入：`ChatMessage`、`PromptComposer`、`ModelSelector`。关键是 `ChatMessage` 不接受一整段字符串，它接受 `parts`：`text` / `reasoning` / `tool` / `process` / `code` / `sources` / `file` / `data`，每种 part 由库里对应的组件渲染（`reasoning` → `ThinkingAccordion`、`tool` → `ToolCallCard`、`process` → `ProcessTimeline`）。
 
+库不内置 Markdown renderer；[components/markdown.tsx](components/markdown.tsx) 把 `react-markdown` + `remark-gfm` 接到 `renderText`，围栏代码块交给 `CodeBlock`，`.motet .markdown` 把 Typography 的 prose 颜色映射到 `--mt-*`，两个主题都保持原生观感。
+
 `useChat` 的 `UIMessage` 也是「parts 数组」，所以只需要一个映射函数就能接上：[lib/chat.ts](lib/chat.ts) 的 `toMotetParts(message, { streaming })` 把一轮消息转成 `ChatMessagePart[]`：思考过或调用过工具的 assistant 回合变成一个 `process` part（每个 reasoning 和工具 part 各是一个步骤，中间文本是 `note` 步骤），后面跟着回答。
 
 > 已发布的 motet-ui 0.1.0 里，`.motet-animate-fade-in` 的 keyframes 动的是 `transform`，而 CSS 动画优先级高于行内样式，会盖掉 floating-ui 定位浮层用的行内 `transform`，导致 `ModelSelector` / `Select` 的菜单跑到页面左上角。库源码已改成动 `translate`（与 `transform` 叠加）根治；本项目目前链接本地库验证这个修复，若回到已发布的 0.1.0，需要恢复 `app/globals.css` 里的 `motet-portal-fade-in` 临时修正。
@@ -62,4 +64,4 @@ GET /api/chats → 侧栏列表 → GET /api/chats/[id] → setMessages() → �
 
 ## 想扩展成真正的 agent
 
-联网搜索已经是服务端工具（`webSearch`）了，[lib/chat.ts](lib/chat.ts) 也已有 `isToolUIPart` / `getToolName` 的 `tool` 映射。要接**自己定义的工具**，再按官方 [AI SDK 指南](https://rodson.github.io/motet-ui/zh/docs/ai-sdk/) 给 `streamText` 加 `tools` + `stopWhen: isStepCount(…)`，工具调用就会同样显示为过程块里的 `Ran <name>` 步骤；`source-url` → `SourceCitations` 已经接好。Markdown 渲染用 `ChatMessage` 的 `renderText` 插槽自己传（库不内置 Markdown renderer）。
+联网搜索已经是服务端工具（`webSearch`）了，[lib/chat.ts](lib/chat.ts) 也已有 `isToolUIPart` / `getToolName` 的 `tool` 映射。要接**自己定义的工具**，再按官方 [AI SDK 指南](https://rodson.github.io/motet-ui/zh/docs/ai-sdk/) 给 `streamText` 加 `tools` + `stopWhen: isStepCount(…)`，工具调用就会同样显示为过程块里的 `Ran <name>` 步骤；`source-url` → `SourceCitations` 已经接好。Markdown 已经接好：[components/markdown.tsx](components/markdown.tsx) 用 `react-markdown` + `remark-gfm` 配合 `@tailwindcss/typography`，通过 `ChatMessage` 的 `renderText` 插槽传 `renderMarkdown` 渲染回答，通过 `renderStepDetail` 渲染思考步骤的正文，围栏代码块交给 `CodeBlock`，并在 `app/globals.css` 里把 prose 颜色映射到 `--mt-*`。库本身不内置 Markdown renderer。

@@ -1,6 +1,70 @@
 @import 'tailwindcss';
 @import 'motet-ui/styles.css';
 
+@plugin '@tailwindcss/typography';
+
+/* The library's reset strips list bullets and heading sizes, so prose brings
+   them back. Map its colours to the theme tokens instead of Typography's greys. */
+.motet .markdown {
+  --tw-prose-body: var(--mt-text-primary);
+  --tw-prose-headings: var(--mt-text-primary);
+  --tw-prose-bold: var(--mt-text-primary);
+  --tw-prose-links: var(--mt-text-primary);
+  --tw-prose-counters: var(--mt-text-tertiary);
+  --tw-prose-bullets: var(--mt-text-tertiary);
+  --tw-prose-captions: var(--mt-text-tertiary);
+  --tw-prose-hr: var(--mt-border-default);
+  --tw-prose-quote-borders: var(--mt-border-default);
+  --tw-prose-th-borders: var(--mt-border-default);
+  --tw-prose-td-borders: var(--mt-border-default);
+  --tw-prose-quotes: var(--mt-text-secondary);
+  --tw-prose-code: var(--mt-text-secondary);
+  --tw-prose-pre-bg: var(--mt-bg-code);
+  --tw-prose-pre-code: var(--mt-text-secondary);
+  font-size: inherit;
+  line-height: inherit;
+  max-width: none;
+  color: var(--mt-text-primary);
+}
+
+.motet .markdown :where(h1, h2, h3, h4, strong, th):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  color: var(--tw-prose-headings);
+}
+
+.motet .markdown :where(a):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  color: var(--tw-prose-links);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Inline code as a quiet chip; the plugin's backtick pseudo-elements go away. */
+.motet .markdown :where(code):not(:where([class~='not-prose'], [class~='not-prose'] *))::before,
+.motet .markdown :where(code):not(:where([class~='not-prose'], [class~='not-prose'] *))::after {
+  content: '';
+}
+
+.motet .markdown :where(:not(pre) > code):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  background: var(--mt-bg-subtle);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  color: var(--tw-prose-code);
+  font-weight: inherit;
+}
+
+.motet .markdown :where(table, pre):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  overflow-x: auto;
+}
+
+/* Thinking bodies stay dim, like the plain-text bodies they replace. */
+.motet .markdown-step {
+  --tw-prose-body: var(--mt-text-tertiary);
+  --tw-prose-headings: var(--mt-text-secondary);
+  --tw-prose-bold: var(--mt-text-secondary);
+  --tw-prose-links: var(--mt-text-secondary);
+  --tw-prose-quotes: var(--mt-text-tertiary);
+  color: var(--mt-text-tertiary);
+}
+
 /* PromptComposer always renders three mode chips, with no switch to hide one.
    Deep search has no matching DeepSeek capability in this demo, so remove it
    (display:none also removes it from the tab order and the accessibility tree).

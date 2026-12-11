@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
+import { renderMarkdown, renderStepDetail } from './markdown'
 import { MODELS, toMotetParts } from '@/lib/chat'
 import { canDeleteChat, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
@@ -211,6 +212,8 @@ export function Chat() {
                   parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
                   modelName={message.role === 'assistant' ? modelName : undefined}
                   streaming={busy && message.role === 'assistant' && message.id === lastId}
+                  renderText={message.role === 'assistant' ? renderMarkdown : undefined}
+                  renderStepDetail={message.role === 'assistant' ? renderStepDetail : undefined}
                 />
               ))}
               {error && (
