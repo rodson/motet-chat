@@ -49,15 +49,28 @@ describe('ChatHistory', () => {
   })
 
   it('keeps delete reachable on hover, keyboard focus and touch screens', () => {
-    expect(html).toContain('group-hover:flex')
-    expect(html).toContain('group-has-[:focus-visible]:flex')
-    expect(html).toContain('[@media(hover:none)]:flex')
+    expect(html).toContain('group-hover:opacity-100')
+    expect(html).toContain('group-has-[:focus-visible]:opacity-100')
+    expect(html).toContain('[@media(hover:none)]:opacity-100')
   })
 
-  it('takes the hidden delete button out of layout so titles use the full row', () => {
+  it('keeps delete in the tab order while giving titles the full row at rest', () => {
     const deleteTag = html.match(/<button[^>]*aria-label="Delete First topic"[^>]*>/)?.[0]
-    expect(deleteTag).toMatch(/class="[^"]*(?<![:\w-])hidden\b/)
-    expect(deleteTag).not.toContain('opacity-0')
+    expect(deleteTag).toMatch(/class="[^"]*\babsolute\b[^"]*"/)
+    expect(deleteTag).toContain('opacity-0')
+    expect(deleteTag).not.toMatch(/\bhidden\b/)
+    const rowTag = html.match(/<li[^>]*>/)?.[0]
+    expect(rowTag).toMatch(/\brelative\b/)
+    const selectTag = html.match(/<button[^>]*aria-current="true"[^>]*>/)?.[0]
+    expect(selectTag).toContain('group-hover:pr-9')
+    expect(selectTag).toContain('group-has-[:focus-visible]:pr-9')
+    expect(selectTag).toContain('[@media(hover:none)]:pr-9')
+  })
+
+  it('shows a visible focus ring on sidebar controls', () => {
+    expect(html).not.toContain('outline-none')
+    expect(html).toContain('focus-visible:outline-[var(--mt-text-secondary)]')
+    expect(html.match(/focus-visible:outline-2/g)).toHaveLength(6)
   })
 
   it('truncates long titles on one line', () => {

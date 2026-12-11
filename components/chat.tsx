@@ -39,6 +39,16 @@ export function Chat() {
     setTheme(parseTheme(localStorage.getItem(STORAGE_KEY)))
   }, [])
 
+  // The mobile drawer overlays the chat; Escape and its backdrop close it.
+  useEffect(() => {
+    if (!sidebarOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSidebarOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [sidebarOpen])
+
   const changeTheme = (next: MotetTheme) => {
     localStorage.setItem(STORAGE_KEY, next)
     setTheme(next)
@@ -146,7 +156,16 @@ export function Chat() {
   return (
     <MotetProvider theme={theme} className="flex h-dvh flex-col bg-[var(--mt-bg-canvas)]">
       <div className="flex min-h-0 flex-1">
-        <div className={`${sidebarOpen ? 'block' : 'hidden'} md:block`}>
+        {sidebarOpen && (
+          <button
+            type="button"
+            aria-label="Close history"
+            data-sidebar-backdrop
+            onClick={() => setSidebarOpen(false)}
+            className="fixed inset-0 z-40 border-0 bg-[var(--mt-bg-canvas)]/70 md:hidden"
+          />
+        )}
+        <div className={`${sidebarOpen ? 'fixed inset-y-0 left-0 z-50' : 'hidden'} md:static md:block`}>
           <ChatHistory
             chats={chats}
             activeId={activeId}

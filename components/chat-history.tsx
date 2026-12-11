@@ -18,7 +18,7 @@ export interface ChatHistoryProps {
 }
 
 const FOCUS_RING =
-  'outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-border-strong)]'
+  'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)]'
 
 /** The sidebar: new conversation, date-grouped history, and the theme footer. */
 export function ChatHistory({
@@ -68,7 +68,7 @@ export function ChatHistory({
                   return (
                     <li
                       key={chat.id}
-                      className={`group flex items-center rounded-lg transition-colors hover:bg-[var(--mt-bg-hover)] ${
+                      className={`group relative flex items-center rounded-lg transition-colors hover:bg-[var(--mt-bg-hover)] ${
                         active ? 'bg-[var(--mt-bg-active)]' : ''
                       }`}
                     >
@@ -76,7 +76,7 @@ export function ChatHistory({
                         type="button"
                         onClick={() => onSelect(chat.id)}
                         aria-current={active ? 'true' : undefined}
-                        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${FOCUS_RING}`}
+                        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left group-hover:pr-9 group-has-[:focus-visible]:pr-9 [@media(hover:none)]:pr-9 ${FOCUS_RING}`}
                       >
                         <BubbleIcon className="shrink-0 text-[var(--mt-text-tertiary)]" />
                         <span
@@ -93,7 +93,7 @@ export function ChatHistory({
                         type="button"
                         aria-label={`Delete ${chat.title}`}
                         onClick={() => onDelete(chat.id)}
-                        className={`mr-1 hidden shrink-0 rounded-md p-1.5 text-[var(--mt-text-tertiary)] transition-colors hover:text-[var(--mt-status-danger)] group-hover:flex group-has-[:focus-visible]:flex [@media(hover:none)]:flex ${FOCUS_RING}`}
+                        className={`absolute right-1 flex shrink-0 items-center justify-center rounded-md p-1.5 text-[var(--mt-text-tertiary)] opacity-0 transition-opacity hover:text-[var(--mt-status-danger)] group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100 ${FOCUS_RING}`}
                       >
                         <TrashIcon />
                       </button>

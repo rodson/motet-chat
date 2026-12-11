@@ -237,6 +237,7 @@ Then run `pnpm dev` and open http://localhost:3000. Check:
 - the sidebar matches the reference: pill button, group labels, bubble rows, footer card at the bottom;
 - the toggle switches Dark ↔ Light, and the choice survives a reload;
 - delete appears on row hover and on Tab focus, and still asks for confirmation;
+- **Tab from a row's select button lands on its delete button (not `BODY`), and every sidebar control shows a visible 2px focus ring** — Node/`renderToStaticMarkup` tests cannot catch `:focus-visible` or CSS cascade bugs, so this must be checked in a real browser;
 - below 768px the sidebar opens via ☰, the trash icon is visible, and the theme toggle works.
 
 - [ ] **Step 5: Commit**
