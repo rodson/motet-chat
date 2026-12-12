@@ -14,10 +14,13 @@ describe('ChatWelcome', () => {
     )
   })
 
-  it('renders a larger logo mark without a frame', () => {
+  it('renders a larger logo mark on the same line as the heading', () => {
     expect(html).toContain('<svg')
-    expect(html).toContain('width="32"')
-    expect(html).toContain('height="32"')
+    expect(html).toContain('d="M8 3h16')
+    expect(html).toContain('width="44"')
+    expect(html).toContain('height="44"')
+    expect(html).toMatch(/<\/svg>\s*<h2/)
+    expect(html).toContain('items-center justify-center gap-3')
     expect(html).not.toContain('--mt-border-')
   })
 

@@ -1,8 +1,8 @@
-import { MotetMark } from 'motet-ui'
+import { MotetChatMark } from './motet-chat-mark'
 
-/** The Motet logo in the header. Decorative: the adjacent h1 names the app. */
+/** The Motet Chat mark in the header. Decorative: the adjacent h1 names the app. */
 export function BrandLogo() {
   return (
-    <MotetMark size={20} className="shrink-0 text-[var(--mt-text-primary)]" />
+    <MotetChatMark size={20} className="shrink-0 text-[var(--mt-text-primary)]" />
   )
 }

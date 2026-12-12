@@ -1,6 +1,6 @@
 'use client'
 
-import { MotetMark } from 'motet-ui'
+import { MotetChatMark } from './motet-chat-mark'
 import type { ReactNode } from 'react'
 import { groupChatsByDate, type ChatSummary } from '../lib/history'
 import type { MotetTheme } from '../lib/theme'
@@ -108,7 +108,7 @@ export function ChatHistory({
 
       <div className="flex items-center gap-3 rounded-xl border border-[var(--mt-border-subtle)] bg-[var(--mt-bg-elevated)] p-2.5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--mt-accent-solid)] text-[var(--mt-accent-solid-fg)]">
-          <MotetMark size={16} />
+          <MotetChatMark size={16} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-[var(--mt-text-primary)]">Motet Chat</p>

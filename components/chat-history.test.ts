@@ -120,6 +120,7 @@ describe('ChatHistory footer', () => {
   it('shows the footer card with a theme toggle labelled for the next theme', () => {
     expect(html).toContain('Motet Chat')
     expect(html).toContain('Local history')
+    expect(html).toContain('d="M8 3h16')
     expect(html).not.toContain('DeepSeek ·')
     expect(html).toContain('aria-label="Switch to light theme"')
     const paper = renderToStaticMarkup(createElement(ChatHistory, { ...props, theme: 'paper' }))
