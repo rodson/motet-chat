@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UIMessage } from 'ai'
-import { toMotetParts, resolveModel, MODELS } from './chat'
+import { toMotetParts, resolveModel, readModelName, MODELS } from './chat'
 
 const message = (parts: unknown[], metadata?: unknown): UIMessage =>
   ({ id: 'a1', role: 'assistant', parts, metadata }) as unknown as UIMessage
@@ -185,5 +185,20 @@ describe('resolveModel', () => {
   it('falls back to the first model for anything else', () => {
     expect(resolveModel('anything-else')).toBe(MODELS[0].id)
     expect(resolveModel(undefined)).toBe(MODELS[0].id)
+  })
+})
+
+describe('readModelName', () => {
+  it('names the model that answered this message', () => {
+    expect(readModelName({ modelId: 'deepseek-flash' })).toBe('DeepSeek Flash')
+    expect(readModelName({ modelId: 'deepseek-v4-pro', durationSeconds: 2 })).toBe('DeepSeek V4 Pro')
+  })
+
+  it('shows nothing when the message has no recorded model', () => {
+    expect(readModelName(undefined)).toBeUndefined()
+    expect(readModelName({})).toBeUndefined()
+    expect(readModelName({ modelId: 'retired-model' })).toBeUndefined()
+    expect(readModelName({ modelId: 42 })).toBeUndefined()
+    expect(readModelName(null)).toBeUndefined()
   })
 })

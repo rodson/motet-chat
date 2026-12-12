@@ -13,7 +13,7 @@ import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
 import { renderMarkdown, renderStepDetail } from './markdown'
-import { MODELS, toMotetParts } from '@/lib/chat'
+import { MODELS, readModelName, toMotetParts } from '@/lib/chat'
 import { canDeleteChat, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
@@ -80,10 +80,6 @@ export function Chat() {
 
   const busy = status === 'submitted' || status === 'streaming'
   const lastId = messages.at(-1)?.id
-  // Search mode uses V4 Pro on the Responses API (see the route), so show the
-  // model that actually answered.
-  const effectiveModel = modes.web ? 'deepseek-v4-pro' : model
-  const modelName = MODELS.find((m) => m.id === effectiveModel)?.name
 
   // Only the thread scrolls, never the page.
   useEffect(() => {
@@ -210,7 +206,7 @@ export function Chat() {
                   id={message.id}
                   role={message.role === 'user' ? 'user' : 'assistant'}
                   parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
-                  modelName={message.role === 'assistant' ? modelName : undefined}
+                  modelName={message.role === 'assistant' ? readModelName(message.metadata) : undefined}
                   streaming={busy && message.role === 'assistant' && message.id === lastId}
                   renderText={message.role === 'assistant' ? renderMarkdown : undefined}
                   renderStepDetail={message.role === 'assistant' ? renderStepDetail : undefined}

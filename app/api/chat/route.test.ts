@@ -128,13 +128,25 @@ describe('POST /api/chat persistence', () => {
     expect(typeof captured[0].onEnd).toBe('function')
   })
 
-  it('stamps the turn duration on the finish event only', async () => {
+  it('stamps the model on start and the turn duration on finish only', async () => {
     await route.POST(post({ chatId, messages }))
 
     const messageMetadata = captured[0].messageMetadata
     expect(typeof messageMetadata).toBe('function')
+    expect(messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-flash' })
     expect(messageMetadata?.({ part: { type: 'finish' } })).toEqual({ durationSeconds: expect.any(Number) })
-    expect(messageMetadata?.({ part: { type: 'start' } })).toBeUndefined()
     expect(messageMetadata?.({ part: { type: 'text-delta' } })).toBeUndefined()
+  })
+
+  it('stamps the model the selector chose', async () => {
+    await route.POST(post({ chatId, messages, model: 'deepseek-v4-pro' }))
+
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
+  })
+
+  it('stamps the web-search model even when the selector chose another', async () => {
+    await route.POST(post({ chatId, messages, model: 'deepseek-flash', web: true }))
+
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
   })
 })

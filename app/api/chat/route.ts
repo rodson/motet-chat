@@ -37,6 +37,10 @@ export async function POST(req: Request) {
 
   const messages = await convertToModelMessages(uiMessages)
   const thinking = { type: think === false ? 'disabled' : 'enabled' } as const
+  // Web search needs V4 Pro on the Responses API; the chat endpoint drops
+  // provider tools entirely. Record the actual model on the answer so the
+  // label stays with the message when the selector changes later.
+  const modelId = web ? 'deepseek-v4-pro' : resolveModel(model)
   // originalMessages enables persistence mode (the response gets a stable id),
   // and onEnd saves the updated list even when the client stopped the stream.
   const startedAt = Date.now()
@@ -44,9 +48,13 @@ export async function POST(req: Request) {
     ...responseOptions,
     originalMessages,
     generateMessageId: generateId,
-    // The process block's header shows how long the turn worked.
-    messageMetadata: ({ part }: { part: { type: string } }) =>
-      part.type === 'finish' ? { durationSeconds: (Date.now() - startedAt) / 1000 } : undefined,
+    // The process block's header shows how long the turn worked; the start
+    // event carries the model that produced it into message.metadata.
+    messageMetadata: ({ part }: { part: { type: string } }) => {
+      if (part.type === 'start') return { modelId }
+      if (part.type === 'finish') return { durationSeconds: (Date.now() - startedAt) / 1000 }
+      return undefined
+    },
     onEnd: ({ messages }: { messages: UIMessage[] }) =>
       saveChat({ id: chatId, messages: finalizeMessages(messages) }),
   })
@@ -55,7 +63,7 @@ export async function POST(req: Request) {
     // Web search is a provider-executed tool of the Responses API, supported
     // with deepseek-v4-pro; the chat endpoint drops provider tools entirely.
     const result = streamText({
-      model: deepseek.responses('deepseek-v4-pro'),
+      model: deepseek.responses(modelId),
       system: SYSTEM,
       messages,
       tools: { webSearch: deepseek.tools.webSearch() },
@@ -67,7 +75,7 @@ export async function POST(req: Request) {
   }
 
   const result = streamText({
-    model: deepseek(resolveModel(model)),
+    model: deepseek(modelId),
     system: SYSTEM,
     messages,
     providerOptions: {

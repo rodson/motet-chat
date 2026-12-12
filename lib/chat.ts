@@ -38,6 +38,12 @@ function readDuration(metadata: unknown): number | null {
   return typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0 ? seconds : null
 }
 
+/** The name of the model recorded on this message; older messages have none. */
+export function readModelName(metadata: unknown): string | undefined {
+  const id = (metadata as { modelId?: unknown } | null | undefined)?.modelId
+  return MODELS.find((model) => model.id === id)?.name
+}
+
 /** DeepSeek appends its call id as a fragment; it is not part of the page. */
 function cleanUrl(url: string): string {
   const hash = url.indexOf('#')
