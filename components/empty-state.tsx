@@ -10,8 +10,8 @@ export function ChatWelcome() {
         How can I help you today?
       </h2>
       <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--mt-text-tertiary)]">
-        Chat with DeepSeek. Use Think for deeper reasoning, or Search for fresh answers from the
-        web.
+        Choose a model below to get started. Use Think for deeper reasoning, or Search for fresh
+        answers from the web.
       </p>
     </div>
   )

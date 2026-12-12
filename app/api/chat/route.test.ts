@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UIMessage } from 'ai'
+import { providerOptionsFor } from '../../../lib/providers'
 
 const { streamText, captured } = vi.hoisted(() => ({
   streamText: vi.fn(),
@@ -43,6 +44,25 @@ const finalMessages: UIMessage[] = [
   ...messages,
   { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Hello' }] },
 ]
+// A saved web-search turn: a provider-executed tool part plus the answer.
+const webHistory = [
+  { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'games?' }] },
+  {
+    id: 'a1',
+    role: 'assistant',
+    parts: [
+      {
+        type: 'dynamic-tool', toolName: 'webSearch', toolCallId: 'c1', state: 'output-available',
+        input: {}, output: { status: 'completed', action: { type: 'search', queries: ['x'] } },
+        providerExecuted: true,
+      },
+      { type: 'text', text: 'Thirteen games.' },
+    ],
+  },
+] as unknown as UIMessage[]
+
+const sentMessages = () =>
+  (streamText.mock.calls[0]?.[0] as { messages: unknown[] }).messages
 
 let route: typeof import('./route')
 let store: typeof import('../../../lib/history-store')
@@ -56,6 +76,7 @@ const post = (body: object) =>
 
 beforeEach(async () => {
   vi.stubEnv('CHAT_DB_PATH', ':memory:')
+  vi.stubEnv('DEEPSEEK_API_KEY', 'sk-test')
   vi.resetModules()
   captured.length = 0
   streamText.mockClear()
@@ -148,5 +169,60 @@ describe('POST /api/chat persistence', () => {
     await route.POST(post({ chatId, messages, model: 'deepseek-flash', web: true }))
 
     expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
+  })
+
+  it('rejects a model whose key is not set', async () => {
+    vi.stubEnv('MOONSHOT_API_KEY', undefined)
+    const res = await route.POST(post({ chatId, messages, model: 'kimi-k3' }))
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({
+      error: 'MOONSHOT_API_KEY is not set. Add it to .env.local and restart the dev server.',
+    })
+    expect(streamText).not.toHaveBeenCalled()
+  })
+
+  it('calls the provider chosen by the model id', async () => {
+    vi.stubEnv('MOONSHOT_API_KEY', 'sk-test')
+    const res = await route.POST(post({ chatId, messages, model: 'kimi-k3' }))
+
+    expect(res.status).toBe(200)
+    expect(streamText).toHaveBeenCalledTimes(1)
+    const options = streamText.mock.calls[0]?.[0] as { model?: unknown; providerOptions?: unknown; tools?: unknown }
+    expect(options.model).toBeDefined()
+    expect(options.providerOptions).toEqual(providerOptionsFor('kimi-k3', true))
+    expect(options.tools).toBeUndefined()
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'kimi-k3' })
+  })
+
+  it('forces V4 Pro and stamps it when web search is on', async () => {
+    await route.POST(post({ chatId, messages, model: 'kimi-k3', web: true }))
+
+    const options = streamText.mock.calls[0]?.[0] as { model?: unknown; tools?: unknown }
+    expect(options.model).toBe('deepseek-v4-pro')
+    expect(options.tools).toEqual({ webSearch: {} })
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
+  })
+
+  it('stamps an Anthropic model when its key is configured', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-test')
+    await route.POST(post({ chatId, messages, model: 'claude-opus-5-5' }))
+
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'claude-opus-5-5' })
+  })
+
+  it('drops DeepSeek web tool parts from history sent to another provider', async () => {
+    vi.stubEnv('GOOGLE_GENERATIVE_AI_API_KEY', 'sk-test')
+    const res = await route.POST(post({ chatId, messages: webHistory, model: 'gemini-3.8-flash' }))
+
+    expect(res.status).toBe(200)
+    expect(JSON.stringify(sentMessages())).not.toContain('webSearch')
+    expect(JSON.stringify(sentMessages())).toContain('Thirteen games.')
+  })
+
+  it('keeps web tool parts in the history sent to DeepSeek', async () => {
+    await route.POST(post({ chatId, messages: webHistory, web: true }))
+
+    expect(JSON.stringify(sentMessages())).toContain('webSearch')
   })
 })

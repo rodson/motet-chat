@@ -1,0 +1,46 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const KEYS = [
+  'DEEPSEEK_API_KEY',
+  'MOONSHOT_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'GOOGLE_GENERATIVE_AI_API_KEY',
+] as const
+
+let route: typeof import('./route')
+
+beforeEach(async () => {
+  vi.resetModules()
+  for (const key of KEYS) vi.stubEnv(key, undefined)
+  route = await import('./route')
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('GET /api/models', () => {
+  it('reports only models whose key is set', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'sk-test')
+    vi.stubEnv('MOONSHOT_API_KEY', 'sk-test')
+
+    const res = route.GET()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      available: ['deepseek-flash', 'deepseek-v4-pro', 'kimi-k3'],
+      webSearch: true,
+    })
+  })
+
+  it('reports no models and no web search without keys', async () => {
+    expect(await route.GET().json()).toEqual({ available: [], webSearch: false })
+  })
+
+  it('reports web search as unavailable when another provider is configured', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-test')
+
+    expect(await route.GET().json()).toEqual({ available: ['gpt-5.6'], webSearch: false })
+  })
+})

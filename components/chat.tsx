@@ -12,16 +12,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
+import { DeleteChatDialog } from './delete-chat-dialog'
 import { renderMarkdown, renderStepDetail } from './markdown'
 import { MODELS, readModelName, toMotetParts } from '@/lib/chat'
-import { canDeleteChat, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
+import { clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat, webSearchAllowed } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
 export function Chat() {
   const { messages, sendMessage, setMessages, status, stop, clearError, error } = useChat()
   const [input, setInput] = useState('')
-  const [model, setModel] = useState(MODELS[0].id)
+  const [model, setModel] = useState('')
+  // null means the availability request is still loading; on failure it becomes
+  // an empty list so nothing is selectable.
+  const [availability, setAvailability] = useState<{ available: string[]; webSearch: boolean } | null>(null)
+  const [modelsError, setModelsError] = useState<string | null>(null)
   // Server HTML is always Obsidian; read the stored theme after hydration so
   // React never patches an attribute mismatch.
   const [theme, setTheme] = useState<MotetTheme>('obsidian')
@@ -30,6 +35,7 @@ export function Chat() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   // null means a new-conversation draft: the id appears on the first send.
   const chatIdRef = useRef<string | null>(null)
@@ -71,6 +77,32 @@ export function Chat() {
   useEffect(() => {
     void refreshChats()
   }, [refreshChats])
+
+  // Keys live on the server; a static prerender must not bake availability in.
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      try {
+        const res = await fetch('/api/models')
+        if (!res.ok) throw new Error('Could not load model availability')
+        const data = (await res.json()) as { available: string[]; webSearch: boolean }
+        if (!cancelled) setAvailability(data)
+      } catch {
+        if (cancelled) return
+        setAvailability({ available: [], webSearch: false })
+        setModelsError('Could not load model availability. Reload the page to retry.')
+      }
+    }
+    void load()
+    return () => { cancelled = true }
+  }, [])
+
+  // Keep the selection and the web mode valid when availability arrives.
+  useEffect(() => {
+    const nextModel = selectModel(model, availability?.available ?? null)
+    setModel(nextModel)
+    setModes((current) => clampWebMode(current, webSearchAllowed(nextModel, availability?.webSearch ?? false)))
+  }, [availability])
 
   // Covers a completed response, a Stop, and an error alike.
   useEffect(() => {
@@ -120,13 +152,20 @@ export function Chat() {
     }
   }
 
-  const removeChat = async (id: string) => {
+  const askDelete = (id: string) => {
     // Deleting a streaming chat lets its onEnd write the row straight back.
-    if (!canDeleteChat(id, activeId, busy)) {
+    const target = deleteTargetFor(id, activeId, busy)
+    if (!target) {
       setHistoryError('Wait for the reply to finish before deleting this conversation.')
       return
     }
-    if (!window.confirm('Delete this conversation?')) return
+    setDeleteTarget(target)
+  }
+
+  const confirmDelete = async () => {
+    const id = deleteTarget
+    if (!id) return
+    setDeleteTarget(null)
     try {
       const res = await fetch(`/api/chats/${id}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('Could not delete conversation')
@@ -143,6 +182,7 @@ export function Chat() {
   const send = () => {
     const text = input.trim()
     if (!text || busy) return
+    if (!model || !isModelEnabled(model, availability?.available ?? null)) return
     const chatId = chatIdRef.current ?? crypto.randomUUID()
     chatIdRef.current = chatId
     setActiveId(chatId)
@@ -150,8 +190,35 @@ export function Chat() {
     setInput('')
   }
 
+  const searchAllowed = webSearchAllowed(model, availability?.webSearch ?? false)
+  const modelControl = availability?.available.length === 0 ? (
+    <button type="button" disabled className="h-8 rounded-full border border-[var(--mt-border-default)] px-3 text-xs text-[var(--mt-text-secondary)]">
+      未配置模型
+    </button>
+  ) : (
+    <ModelSelector
+      models={MODELS.map((item) => ({
+        ...item,
+        disabled: !isModelEnabled(item.id, availability?.available ?? null),
+      }))}
+      value={model}
+      onChange={(id) => {
+        setModel(id)
+        setModes((current) => clampWebMode(current, webSearchAllowed(id, availability?.webSearch ?? false)))
+      }}
+      itemLayout="name-only"
+      compact
+    />
+  )
+
   return (
     <MotetProvider theme={theme} className="flex h-dvh flex-col bg-[var(--mt-bg-canvas)]">
+      <DeleteChatDialog
+        open={deleteTarget !== null}
+        title={chats.find((chat) => chat.id === deleteTarget)?.title ?? deleteTarget ?? ''}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDelete()}
+      />
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && (
           <button
@@ -171,7 +238,7 @@ export function Chat() {
             theme={theme}
             onNew={newChat}
             onSelect={(id) => void selectChat(id)}
-            onDelete={(id) => void removeChat(id)}
+            onDelete={askDelete}
             onToggleTheme={() => changeTheme(nextTheme(theme))}
           />
         </div>
@@ -190,7 +257,6 @@ export function Chat() {
               <BrandLogo />
               <h1 className="text-sm font-semibold text-[var(--mt-text-primary)]">Motet Chat</h1>
             </div>
-            <ModelSelector models={MODELS} value={model} onChange={setModel} align="right" compact />
           </header>
 
           <div ref={thread} className="flex-1 overflow-y-auto">
@@ -212,6 +278,11 @@ export function Chat() {
                   renderStepDetail={message.role === 'assistant' ? renderStepDetail : undefined}
                 />
               ))}
+              {(modelsError || availability?.available.length === 0) && (
+                <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
+                  {modelsError ?? '没有配置模型 API key。在 .env.local 中配置任一个 key 并重启服务。'}
+                </p>
+              )}
               {error && (
                 <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
                   {error.message}
@@ -228,7 +299,9 @@ export function Chat() {
               onStop={() => stop()}
               isStreaming={busy}
               modes={modes}
-              onModesChange={setModes}
+              onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
+              disabledModes={{ web: !searchAllowed }}
+              toolbar={modelControl}
               placeholder="Ask anything…"
               className="motet-chat-composer"
             />

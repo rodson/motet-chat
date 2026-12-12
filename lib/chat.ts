@@ -1,28 +1,7 @@
 import { getToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from 'ai'
-import type { AIModelOption, ChatMessagePart, CitationSource, ProcessStep } from 'motet-ui'
+import type { ChatMessagePart, CitationSource, ProcessStep } from 'motet-ui'
 
-/** The models the selector offers, and the only ids the API route accepts. */
-export const MODELS: AIModelOption[] = [
-  {
-    id: 'deepseek-flash',
-    name: 'DeepSeek Flash',
-    description: 'Fast and inexpensive, good for everyday chat',
-    tag: 'Fast',
-    icon: 'fast',
-  },
-  {
-    id: 'deepseek-v4-pro',
-    name: 'DeepSeek V4 Pro',
-    description: 'Stronger reasoning, supports web search',
-    tag: 'Reasoning',
-    icon: 'reasoning',
-  },
-]
-
-/** Keeps a model id from the request body inside the list above. */
-export function resolveModel(id: unknown): string {
-  return MODELS.find((model) => model.id === id)?.id ?? MODELS[0].id
-}
+export { MODELS, resolveModel, readModelName } from './models'
 
 /** What a step row says it did. */
 const LABELS = { thinking: 'Thought', search: 'Searched the web', open: 'Opened a page' } as const
@@ -36,12 +15,6 @@ function firstLine(text: string): string {
 function readDuration(metadata: unknown): number | null {
   const seconds = (metadata as { durationSeconds?: unknown } | null | undefined)?.durationSeconds
   return typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0 ? seconds : null
-}
-
-/** The name of the model recorded on this message; older messages have none. */
-export function readModelName(metadata: unknown): string | undefined {
-  const id = (metadata as { modelId?: unknown } | null | undefined)?.modelId
-  return MODELS.find((model) => model.id === id)?.name
 }
 
 /** DeepSeek appends its call id as a fragment; it is not part of the page. */

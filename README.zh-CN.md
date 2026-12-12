@@ -2,17 +2,30 @@
 
 # motet-chat
 
-用 [motet-ui](https://github.com/rodson/motet-ui) 的 AI 组件 + AI SDK 7 的 `useChat` + `@ai-sdk/deepseek` 搭的最小流式对话应用。没有客户端工具循环；只有一个聊天页、一个历史侧栏，以及几个以 SQLite 文件为存储的 API route。
+用 [motet-ui](https://github.com/rodson/motet-ui) 的 AI 组件 + AI SDK 7 的 `useChat` + 六个官方 `@ai-sdk/*` provider 搭的最小流式对话应用。没有客户端工具循环；只有一个聊天页、一个历史侧栏，以及几个以 SQLite 文件为存储的 API route。
 
 ## 跑起来
 
 ```bash
-cp .env.example .env.local   # 填入 DEEPSEEK_API_KEY
+cp .env.example .env.local   # 填入你想用的模型对应的 key
 pnpm install
 pnpm dev
 ```
 
-打开 http://localhost:3000 。缺少 key 时，界面会提示 "DEEPSEEK_API_KEY is not set…"。历史存储用 Node 内置的 `node:sqlite`，需要 Node ≥ 22.13（或 ≥ 23.4），不用装额外依赖；更旧的版本要加 `--experimental-sqlite`，而 chat route 在模块加载时就会引入存储层。
+`GET /api/models` 每次请求时读取 key，返回可用模型 id；选择器会展示全部 7 个模型，**没配 key 的项禁用不可点**。往 `.env.local` 加 key 后重启服务即可生效，不需要重新构建。一个 key 都没有时，头部换成禁用的「未配置模型」按钮，对话区给出配置提示；绕过 UI 直接 `POST /api/chat` 指定未配置的模型会返回 400 并点名缺少的 key。
+
+| 供应商 | key | 模型 id |
+|---|---|---|
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash`、`deepseek-v4-pro` |
+| Moonshot（Kimi） | `MOONSHOT_API_KEY` | `kimi-k3` |
+| 阿里云百炼（千问） | `DASHSCOPE_API_KEY` | `qwen-plus` |
+| OpenAI（ChatGPT） | `OPENAI_API_KEY` | `gpt-5.6` |
+| Anthropic（Claude） | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| Google（Gemini） | `GOOGLE_GENERATIVE_AI_API_KEY` | `gemini-3.8-flash` |
+
+Kimi 和千问走国内端点（`https://api.moonshot.cn/v1`、`https://dashscope.aliyuncs.com/compatible-mode/v1`）。OpenAI / Anthropic / Google 用各自 SDK 默认端点，需要代理或中转时可设 `OPENAI_BASE_URL`、`ANTHROPIC_BASE_URL`、`GOOGLE_BASE_URL`，国际端点的网络可达性由使用者保证。所有 key 只在服务端，浏览器只拿到模型 id 和布尔值。
+
+打开 http://localhost:3000 。历史存储用 Node 内置的 `node:sqlite`，需要 Node ≥ 22.13（或 ≥ 23.4），不用装额外依赖；更旧的版本要加 `--experimental-sqlite`，而 chat route 在模块加载时就会引入存储层。
 
 会话保存在 `data/chat.db`，首次请求时才创建，已加入 .gitignore；可用 `CHAT_DB_PATH` 改路径（测试可设 `:memory:`）。没有登录体系：能访问同一服务的人会看到同一份历史。SQLite 需要可写磁盘，因此适合本地开发和单实例部署，不适合 serverless。
 
@@ -35,17 +48,17 @@ pnpm dev
 ## 流式链路
 
 ```
-PromptComposer → sendMessage() → POST /api/chat（请求体带 chatId）
-  → streamText({ model: deepseek(...) }) → toUIMessageStreamResponse({ onEnd })
+PromptComposer → sendMessage() → POST /api/chat（请求体带 chatId、model）
+  → streamText({ model: resolveLanguageModel(modelId) }) → toUIMessageStreamResponse({ onEnd })
   → useChat 增量更新 messages → toMotetParts() → <ChatMessage streaming />
 ```
 
-- [app/api/chat/route.ts](app/api/chat/route.ts)：服务端才拿得到 API key。用 `convertToModelMessages` 把 UI 消息转成模型消息，`toUIMessageStreamResponse` 输出 `useChat` 能读的 SSE 流；`onError` 把错误（含缺 key）翻成可读提示。请求体带 `chatId`，流结束时用 `onEnd` 保存更新后的消息列表（见[历史会话](#历史会话)）。系统提示词要求模型用提问的语言回答。
+- [app/api/chat/route.ts](app/api/chat/route.ts)：API key 只在服务端。[lib/providers.ts](lib/providers.ts) 把选中的 id（来自 [lib/models.ts](lib/models.ts) 注册表）映射成一个 `LanguageModel` 和该供应商专属的 thinking 选项，因此仍然只有一次 `streamText` 调用。用 `convertToModelMessages` 把 UI 消息转成模型消息，`toUIMessageStreamResponse` 输出 `useChat` 能读的 SSE 流；`onError` 把流式错误翻成可读提示，缺 key 则在流式开始前直接 400。请求体带 `chatId`，流结束时用 `onEnd` 保存更新后的消息列表（见[历史会话](#历史会话)）。系统提示词要求模型用提问的语言回答。
 - [components/chat.tsx](components/chat.tsx)：`useChat()` 默认打 `/api/chat`。`status` 为 `submitted` / `streaming` 时给最后一条 assistant 消息加 `streaming`，`ChatMessage` 就会显示尾部光标并暂时收起操作栏；`stop()` 接 Stop 按钮。
-- 过程块：`toMotetParts()` 在流式进行中给它 `status: 'running'`，结束后给 `'done'`，所以它在一轮进行中保持展开，结束后自行收起。路由在 `finish` 时记录 `metadata.durationSeconds`，头部显示为 `Worked for … · N steps`；中途被 Stop 的回合只显示步数。
-- `ModelSelector` 里的两个 id 是 `deepseek-flash`（V4.x Flash 别名）和 `deepseek-v4-pro`（旧的 `deepseek-chat` / `deepseek-reasoner` 已下线）；`resolveModel()` 在服务端做白名单校验。联网搜索官方注明支持 V4 Pro，所以开 `Search` 时固定用它。
+- 过程块：`toMotetParts()` 在流式进行中给它 `status: 'running'`，结束后给 `'done'`，所以它在一轮进行中保持展开，结束后自行收起。路由在 `start` 记录 `metadata.modelId`、`finish` 记录 `metadata.durationSeconds`；前者决定消息头部的模型名，切换选择器不会改写历史消息的名字，后者显示为 `Worked for … · N steps`（中途 Stop 的回合只显示步数）。
+- `ModelSelector` 的 7 个 id 来自 [lib/models.ts](lib/models.ts)，`resolveModel()` 在服务端做白名单校验，路由再检查对应 key 是否已配。`Search` chip 只有同时满足 `DEEPSEEK_API_KEY` 已配 **且** 选中的是 DeepSeek 模型时才可用（`webSearchAllowed` + `disabledModes`）；切到别的供应商会自动关掉并禁用该 chip。联网搜索仍走 DeepSeek Responses API 的 `deepseek-v4-pro`，所以该回合标成 "DeepSeek V4 Pro"。
 - 三个模式 chip 的处理：`PromptComposer` 固定渲染三个，`modes` 是必填 prop，库没有隐藏单个 chip 的开关。
-  - `Think` → 请求体 `think`，控制 `providerOptions.deepseek.thinking`（chat 端点写 `thinking.type`，Responses 端点写 `reasoning.effort: none` 表示关闭）；推理流实时进过程块，显示为 `Thought:` 步骤。
+  - `Think` → 请求体 `think`，由 `providerOptionsFor()` 映射为各供应商自己的选项（`deepseek.thinking`、`moonshotai.reasoningEffort`、`alibaba.enableThinking`、`openai.reasoningEffort`、`anthropic.thinking`/`effort`、`google.thinkingConfig`）；Kimi K3 与 Claude Opus 5.5 无法关闭思考，关闭时只降低 effort。推理流实时进过程块，显示为 `Thought:` 步骤。
   - `Search` → 请求体 `web`，走 Responses API（`deepseek.responses()` + `deepseek.tools.webSearch()`），因为 chat 端点会丢弃服务端工具；工具调用经 `isToolUIPart` / `getToolName` 映射成过程块里的步骤（`Searched the web: …`、`Opened a page: …`），`sendSources: true` 的 `source-url` 交给 `SourceCitations`。
   - `Deep search` → DeepSeek 没有对应的「深度搜索」能力（`reasoningEffort` 只是思考强度），按「不支持就去掉」从页面移除：[app/globals.css](app/globals.css) 用 `display:none` 隐藏 chip 组的第一个按钮（同时移出 tab 顺序和无障碍树）。
 - 主题切换：侧边栏底部卡片里的太阳/月亮按钮切换 `MotetProvider` 的 `theme`（`obsidian` / `paper`），存到 localStorage 的 `motet-chat-theme`。服务端固定渲染 Obsidian，hydration 后才同步，避免属性不匹配；portal 浮层会自动复制根的主题。

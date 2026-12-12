@@ -1,12 +1,13 @@
 import {
   deepseek,
-  type DeepSeekLanguageModelChatOptions,
   type DeepSeekLanguageModelResponsesOptions,
 } from '@ai-sdk/deepseek'
-import { convertToModelMessages, generateId, streamText, type UIMessage } from 'ai'
+import { convertToModelMessages, generateId, isToolUIPart, streamText, type UIMessage } from 'ai'
 import { resolveModel } from '../../../lib/chat'
 import { finalizeMessages, parseChatId } from '../../../lib/history'
 import { saveChat } from '../../../lib/history-store'
+import { modelById, WEB_MODEL_ID } from '../../../lib/models'
+import { availableModelIds, providerOptionsFor, resolveLanguageModel } from '../../../lib/providers'
 
 interface ChatRequest {
   messages: UIMessage[]
@@ -23,10 +24,7 @@ const responseOptions = {
   sendSources: true,
   onError: (error: unknown) => {
     console.error('[api/chat]', error)
-    if (!process.env.DEEPSEEK_API_KEY) {
-      return 'DEEPSEEK_API_KEY is not set. Add it to .env.local and restart the dev server.'
-    }
-    return error instanceof Error ? error.message : 'Something went wrong calling DeepSeek.'
+    return error instanceof Error ? error.message : 'Something went wrong calling the model.'
   },
 }
 
@@ -35,12 +33,25 @@ export async function POST(req: Request) {
   const chatId = parseChatId(chatIdRaw)
   if (!chatId) return Response.json({ error: 'Invalid chatId' }, { status: 400 })
 
-  const messages = await convertToModelMessages(uiMessages)
+  // Web search is a provider-executed tool of the DeepSeek Responses API.
+  const modelId = web ? WEB_MODEL_ID : resolveModel(model)
+  const languageModel = web ? deepseek.responses(WEB_MODEL_ID) : resolveLanguageModel(modelId)
+  if (!availableModelIds().includes(modelId) || !languageModel) {
+    return Response.json(
+      { error: `${modelById(modelId)?.keyEnv} is not set. Add it to .env.local and restart the dev server.` },
+      { status: 400 },
+    )
+  }
+  // Other providers never declared that tool, so sending the saved tool parts
+  // to them leaves an unanswered function call in the history.
+  const history: UIMessage[] = modelById(modelId)?.provider === 'deepseek'
+    ? uiMessages
+    : uiMessages.map((message) => ({
+        ...message,
+        parts: message.parts.filter((part) => !(isToolUIPart(part) && part.providerExecuted)),
+      }))
+  const messages = await convertToModelMessages(history)
   const thinking = { type: think === false ? 'disabled' : 'enabled' } as const
-  // Web search needs V4 Pro on the Responses API; the chat endpoint drops
-  // provider tools entirely. Record the actual model on the answer so the
-  // label stays with the message when the selector changes later.
-  const modelId = web ? 'deepseek-v4-pro' : resolveModel(model)
   // originalMessages enables persistence mode (the response gets a stable id),
   // and onEnd saves the updated list even when the client stopped the stream.
   const startedAt = Date.now()
@@ -59,28 +70,14 @@ export async function POST(req: Request) {
       saveChat({ id: chatId, messages: finalizeMessages(messages) }),
   })
 
-  if (web) {
-    // Web search is a provider-executed tool of the Responses API, supported
-    // with deepseek-v4-pro; the chat endpoint drops provider tools entirely.
-    const result = streamText({
-      model: deepseek.responses(modelId),
-      system: SYSTEM,
-      messages,
-      tools: { webSearch: deepseek.tools.webSearch() },
-      providerOptions: {
-        deepseek: { thinking } satisfies DeepSeekLanguageModelResponsesOptions,
-      },
-    })
-    return result.toUIMessageStreamResponse(streamOptions(uiMessages))
-  }
-
   const result = streamText({
-    model: deepseek(modelId),
+    model: languageModel,
     system: SYSTEM,
     messages,
-    providerOptions: {
-      deepseek: { thinking } satisfies DeepSeekLanguageModelChatOptions,
-    },
+    tools: web ? { webSearch: deepseek.tools.webSearch() } : undefined,
+    providerOptions: web
+      ? { deepseek: { thinking } satisfies DeepSeekLanguageModelResponsesOptions }
+      : providerOptionsFor(modelId, think !== false),
   })
   return result.toUIMessageStreamResponse(streamOptions(uiMessages))
 }

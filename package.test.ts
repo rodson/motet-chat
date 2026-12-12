@@ -17,3 +17,40 @@ describe('Node requirements', () => {
     expect(text).not.toContain('Node >= 22.5')
   })
 })
+
+const providerPackages = [
+  '@ai-sdk/moonshotai',
+  '@ai-sdk/alibaba',
+  '@ai-sdk/openai',
+  '@ai-sdk/anthropic',
+  '@ai-sdk/google',
+]
+
+const keys = [
+  'DEEPSEEK_API_KEY',
+  'MOONSHOT_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'GOOGLE_GENERATIVE_AI_API_KEY',
+]
+
+const baseUrls = ['OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL', 'GOOGLE_BASE_URL']
+
+describe('multi-provider setup', () => {
+  it('declares all five new provider packages', () => {
+    for (const name of providerPackages) expect(pkg.dependencies).toHaveProperty(name)
+  })
+
+  it('lists every key and optional proxy base URL in .env.example', () => {
+    const text = readFileSync(new URL('./.env.example', import.meta.url), 'utf8')
+    for (const key of [...keys, ...baseUrls]) expect(text).toContain(`${key}=`)
+  })
+
+  it.each(readmes)('%s documents the provider keys and web search behavior', (path) => {
+    const text = readFileSync(new URL(path, import.meta.url), 'utf8')
+    for (const key of keys) expect(text).toContain(key)
+    for (const url of baseUrls) expect(text).toContain(url)
+    expect(text).toContain('deepseek-v4-pro')
+  })
+})

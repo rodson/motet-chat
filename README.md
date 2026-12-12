@@ -2,17 +2,30 @@
 
 # motet-chat
 
-A minimal streaming chat app built with the AI components from [motet-ui](https://github.com/rodson/motet-ui), `useChat` from AI SDK 7, and `@ai-sdk/deepseek`. No client-side tool loop; just a chat page, a history sidebar, and a few API routes backed by a SQLite file.
+A minimal streaming chat app built with the AI components from [motet-ui](https://github.com/rodson/motet-ui), `useChat` from AI SDK 7, and six official `@ai-sdk/*` providers. No client-side tool loop; just a chat page, a history sidebar, and a few API routes backed by a SQLite file.
 
 ## Run it
 
 ```bash
-cp .env.example .env.local   # fill in DEEPSEEK_API_KEY
+cp .env.example .env.local   # fill in the keys for the models you want
 pnpm install
 pnpm dev
 ```
 
-Open http://localhost:3000 . Without a key, the UI shows "DEEPSEEK_API_KEY is not set…". Requires Node ≥ 22.13 (or ≥ 23.4) for the built-in `node:sqlite` used by the history store (no extra dependency to install); older Node needs `--experimental-sqlite`, and the chat route imports the storage layer at module load.
+`GET /api/models` reads the keys on every request and returns the model ids that are available; the selector shows all seven models and **disables those without a key**. Add a key to `.env.local` and restart the server — no rebuild needed. With no keys at all, the selector is replaced by a disabled "未配置模型" button and the thread shows a configuration hint; a direct `POST /api/chat` for an unconfigured model returns 400 naming the missing key.
+
+| Provider | Key | Model id |
+|---|---|---|
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash`, `deepseek-v4-pro` |
+| Moonshot (Kimi) | `MOONSHOT_API_KEY` | `kimi-k3` |
+| Alibaba (Qwen) | `DASHSCOPE_API_KEY` | `qwen-plus` |
+| OpenAI (ChatGPT) | `OPENAI_API_KEY` | `gpt-5.6` |
+| Anthropic (Claude) | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| Google (Gemini) | `GOOGLE_GENERATIVE_AI_API_KEY` | `gemini-3.8-flash` |
+
+Kimi and Qwen use the China endpoints (`https://api.moonshot.cn/v1`, `https://dashscope.aliyuncs.com/compatible-mode/v1`). OpenAI / Anthropic / Google use their SDK defaults, optionally overridden with `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGLE_BASE_URL` for proxies or regional endpoints; you are responsible for their network reachability. All keys stay on the server — only model ids and booleans reach the browser.
+
+Open http://localhost:3000 . Requires Node ≥ 22.13 (or ≥ 23.4) for the built-in `node:sqlite` used by the history store (no extra dependency to install); older Node needs `--experimental-sqlite`, and the chat route imports the storage layer at module load.
 
 Conversations are stored in `data/chat.db`, created lazily on the first request and gitignored; override the path with `CHAT_DB_PATH` (`:memory:` works for tests). There is no login: everyone who can reach the same server sees the same history. The SQLite file needs a writable filesystem, so this setup targets local dev or a single-instance deployment, not serverless.
 
@@ -35,17 +48,18 @@ The library ships no Markdown renderer; [components/markdown.tsx](components/mar
 ## The streaming path
 
 ```
-PromptComposer → sendMessage() → POST /api/chat (chatId in body)
-  → streamText({ model: deepseek(...) }) → toUIMessageStreamResponse({ onEnd })
+PromptComposer → sendMessage() → POST /api/chat (chatId, model in body)
+  → streamText({ model: resolveLanguageModel(modelId) }) → toUIMessageStreamResponse({ onEnd })
   → useChat updates messages incrementally → toMotetParts() → <ChatMessage streaming />
 ```
 
-- [app/api/chat/route.ts](app/api/chat/route.ts): the API key only exists on the server. `convertToModelMessages` turns UI messages into model messages, and `toUIMessageStreamResponse` emits the SSE stream that `useChat` reads; `onError` turns failures (including a missing key) into a readable message. The request body carries a `chatId`, and `onEnd` saves the updated message list after the stream ends (see [Conversation history](#conversation-history)). The system prompt asks the model to reply in the language of the question.
+- [app/api/chat/route.ts](app/api/chat/route.ts): the API keys only exist on the server. [lib/providers.ts](lib/providers.ts) maps the selected id from the [lib/models.ts](lib/models.ts) registry to one `LanguageModel` and that provider's thinking options, so there is still a single `streamText` call. `convertToModelMessages` turns UI messages into model messages, and `toUIMessageStreamResponse` emits the SSE stream that `useChat` reads; `onError` turns stream failures into a readable message, while a missing key is rejected with a 400 before streaming. The request body carries a `chatId`, and `onEnd` saves the updated message list after the stream ends (see [Conversation history](#conversation-history)). The system prompt asks the model to reply in the language of the question.
 - [components/chat.tsx](components/chat.tsx): `useChat()` posts to `/api/chat` by default. While `status` is `submitted` / `streaming`, the last assistant message gets `streaming`, so `ChatMessage` shows a trailing cursor and holds back its action bar; `stop()` is wired to the Stop button.
-- The process block: `toMotetParts()` gives it `status: 'running'` while the turn streams and `'done'` after, so it stays open during the turn and closes itself when the turn finishes. The route records `metadata.durationSeconds` at `finish`, which its header shows as `Worked for … · N steps`; a turn stopped before it finished shows the step count alone.
-- The two ids in `ModelSelector` are `deepseek-flash` (alias for the current V4.x Flash release) and `deepseek-v4-pro` (the old `deepseek-chat` / `deepseek-reasoner` aliases are retired); `resolveModel()` validates them on the server. Web search is documented as supported on V4 Pro, so `Search` always uses that model.
+- The process block: `toMotetParts()` gives it `status: 'running'` while the turn streams and `'done'` after, so it stays open during the turn and closes itself when the turn finishes.
+- The route records `metadata.modelId` at `start` and `metadata.durationSeconds` at `finish`; the model id becomes the message's model-name header, so switching the selector does not relabel earlier messages. Its process header shows `Worked for … · N steps`; a turn stopped before it finished shows the step count alone.
+- The seven ids in `ModelSelector` come from [lib/models.ts](lib/models.ts); `resolveModel()` validates them on the server, and the route checks that the provider's key is set. The `Search` chip is enabled only with `DEEPSEEK_API_KEY` **and** a DeepSeek model selected; switching to another provider turns it off and disables the chip (`webSearchAllowed` + `disabledModes`). Web search still uses the DeepSeek Responses API with `deepseek-v4-pro`, so a search turn is labelled "DeepSeek V4 Pro".
 - The three mode chips: `PromptComposer` always renders all three, `modes` is a required prop, and the library has no switch to hide an individual chip.
-  - `Think` → `think` in the request body, controlling `providerOptions.deepseek.thinking` (`thinking.type` on the chat endpoint, `reasoning.effort: none` to disable it on the Responses endpoint); reasoning streams into the process block as `Thought:` steps.
+  - `Think` → `think` in the request body, mapped by `providerOptionsFor()` to each provider's own option (`deepseek.thinking`, `moonshotai.reasoningEffort`, `alibaba.enableThinking`, `openai.reasoningEffort`, `anthropic.thinking`/`effort`, `google.thinkingConfig`); Kimi K3 and Claude Opus 5.5 always think, so "off" only lowers their effort. Reasoning streams into the process block as `Thought:` steps.
   - `Search` → `web` in the request body, using the Responses API (`deepseek.responses()` + `deepseek.tools.webSearch()`), because the chat endpoint drops provider-executed tools. Tool calls are mapped through `isToolUIPart` / `getToolName` into steps of the process block (`Searched the web: …`, `Opened a page: …`), and `source-url` from `sendSources: true` goes to `SourceCitations`.
   - `Deep search` → DeepSeek has no matching "deep search" capability (`reasoningEffort` is thinking strength, not search), so it is removed from the page: [app/globals.css](app/globals.css) uses `display:none` on the first button in the chip group (also removing it from the tab order and the accessibility tree).
 - Theme switch: the sun/moon button in the sidebar footer toggles `MotetProvider`'s `theme` (`obsidian` / `paper`) and stores it under `motet-chat-theme` in localStorage. The server always renders Obsidian and syncs after hydration to avoid an attribute mismatch; portalled overlays copy the root's theme automatically.

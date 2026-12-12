@@ -13,7 +13,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ai-sdk/alibaba": "^2.0.103",
+    "@ai-sdk/anthropic": "^4.0.119",
     "@ai-sdk/deepseek": "^3.0.97",
+    "@ai-sdk/google": "^4.0.138",
+    "@ai-sdk/moonshotai": "^3.0.103",
+    "@ai-sdk/openai": "^4.0.133",
     "@ai-sdk/react": "^4.0.199",
     "ai": "^7.1.4",
     "motet-ui": "^0.1.0",
@@ -27,9 +32,16 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/typography": "0.5.20",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.2.0",
+    "lucide-react": "^1.90.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"

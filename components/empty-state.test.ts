@@ -10,7 +10,7 @@ describe('ChatWelcome', () => {
     expect(html).toContain('<h2')
     expect(html).toContain('How can I help you today?')
     expect(html).toContain(
-      'Chat with DeepSeek. Use Think for deeper reasoning, or Search for fresh answers from the web.',
+      'Choose a model below to get started. Use Think for deeper reasoning, or Search for fresh answers from the web.',
     )
   })
 

@@ -192,6 +192,7 @@ describe('readModelName', () => {
   it('names the model that answered this message', () => {
     expect(readModelName({ modelId: 'deepseek-flash' })).toBe('DeepSeek Flash')
     expect(readModelName({ modelId: 'deepseek-v4-pro', durationSeconds: 2 })).toBe('DeepSeek V4 Pro')
+    expect(readModelName({ modelId: 'gemini-3.8-flash' })).toBe('Gemini 3.8 Flash')
   })
 
   it('shows nothing when the message has no recorded model', () => {
