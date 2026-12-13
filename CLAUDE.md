@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 仓库定位
+
+这是一个能跑起来的流式 AI chat 应用：Next.js 16 App Router + AI SDK 7（`ai`、`@ai-sdk/react`、六个 `@ai-sdk/*` provider）+ `motet-ui` 组件 + `node:sqlite` 会话存储。
+
+它同时是 **motet-ui 的真实消费者和完备性验证场**。写这个 app 的目的之一是暴露组件库缺失或别扭的 API：当某个需求只能靠 `display:none`、脆弱的 CSS 选择器、重复的状态兜底或大段宿主侧适配来实现时，先判断是不是库本身的缺口，优先去 `../motet-ui` 修库（补通用 prop、修可访问性、修主题/定位），然后回到这里用正常 API 接线并删掉 workaround。只有确实属于宿主布局或应用状态的部分（例如按日期分组的会话侧栏、主题持久化）才留在 app 侧。库侧的改动要能被其他消费者复用，不能把本 app 的模型、provider、路由逻辑塞进组件库。
+
+`README.md` / `README.zh-CN.md` 是行为规格（流式链路、provider、历史会话、motet-ui 接线、已发现的库问题），改行为时两份一起更新；`package.test.ts` 会断言两份 README、`.env.example`、`package.json` 的 engines/依赖/key 描述一致。
+
+## Commands
+
+Node ≥ 22.13（或是 ≥ 23.4）才能无 flag 使用 `node:sqlite`；用 pnpm。
+
+```bash
+pnpm install
+cp .env.example .env.local   # 只填需要的 key；key 只存在于服务端
+pnpm dev                     # http://localhost:3000，加 key 后重启 dev server 即可，无需 rebuild
+pnpm build                   # next build（Turbopack）
+pnpm start
+pnpm typecheck               # tsc --noEmit
+pnpm test                    # vitest run，全量
+pnpm test lib/chat.test.ts   # 单个测试文件
+pnpm exec vitest run lib/chat.test.ts -t "sources"   # 单个用例
+```
+
+`pnpm test -- <file>` 里的 `--` 会被 vitest 忽略并跑全量，单文件不要加 `--`。本仓库没有 lint 脚本；ESLint 在库仓库（`pnpm lint`）。
+
+测试与源码同目录，命名 `*.test.ts(x)`。Vitest 默认 node 环境，组件测试在文件第一行用 `// @vitest-environment jsdom` 开启；globals 关闭，[vitest.setup.ts](vitest.setup.ts) 负责 jest-dom 和 `afterEach(cleanup)`。DB 测试用 `vi.stubEnv('CHAT_DB_PATH', ':memory:')`，流式路由测试 `vi.mock('ai')` / `vi.mock('@ai-sdk/deepseek')`，主组件测试 `vi.mock('@ai-sdk/react')`。[vitest.config.mts](vitest.config.mts) 里的 `dedupe` / `alias` 是为了让链接进来的库用本仓库的 React 和 lucide-react，不要随手删。
+
+## 修改 ../motet-ui 的闭环
+
+`../motet-ui` 是独立的 pnpm monorepo（`packages/motet-ui` 是库、`apps/docs` 是文档站、`registry` 是 shadcn registry 生成器）。动手前先 `git -C ../motet-ui status --short && git -C ../motet-ui diff`：那里常有尚未提交的本地库修复，避免重复实现或覆盖。
+
+1. 在 app 里复现问题，定位到 `../motet-ui/packages/motet-ui/src/components/{ai,foundation,console}/`，并确认属于库的通用能力缺口。
+2. 改库源码 + `packages/motet-ui/tests/` 下的对应测试（新组件/新公开 prop 还要文档；user-facing 改动用 `pnpm changeset`，Conventional Commits）。库的约定：38 个组件分 Foundation / AI / Console 三组，导出 `motet-ui`、`motet-ui/ai`、`/console`、`/foundation`、`motet-ui/styles.css`；每个模块带 `'use client'`；样式经 `scripts/build-styles.mjs` 作用域化到 `.motet`，颜色只用 `--mt-*` token；`MotetProvider` 管 `obsidian` / `paper` 主题；React ≥ 18 peer，Tailwind 可选且必须 v4。
+3. **必须重新构建库**：库 `package.json` 的 `exports` 全部指向 gitignored 的 `dist/`，只改 `src/` 不 rebuild 在 app 里看不到变化。
+
+```bash
+cd ../motet-ui
+pnpm --filter motet-ui build   # tsup（含 dts / 'use client' banner）+ build-styles.mjs → dist/
+pnpm --filter motet-ui test
+pnpm typecheck && pnpm lint
+# 提交前按 CONTRIBUTING.md 的 CI 顺序补跑：
+# pnpm --filter motet-ui test:packaging && pnpm registry:build && pnpm --filter docs build
+```
+
+4. 回到这里重启 `pnpm dev`，用真实交互验证，再跑 `pnpm test && pnpm typecheck && pnpm build`；删掉 app 侧绕路代码，并同步两份 README 里"库还有哪些限制"的描述。
+
+库仓库的 `.mise.toml` 固定 Node 22 / pnpm 10.34.3；本机全局 pnpm 可能更新，遇到工具链差异优先遵循它的 `packageManager`。
+
+### 链接与构建配置（改动前要读懂）
+
+[pnpm-workspace.yaml](pnpm-workspace.yaml) 的 `overrides: motet-ui: link:../motet-ui/packages/motet-ui` 让 `package.json` 里声明的 `^0.2.0` 实际解析到本地库源码目录，`minimumReleaseAgeExclude` 是 pnpm 对该 link 与新 AI SDK 版本的放行名单。改动前要留意：本地库源码常带有尚未发布的新 prop，`dist/` 里才有；一旦去掉 override 改用 npm 版本，需确认发布版本包含这些 prop（0.x 的 `^` 不会跨 minor 升级）。[next.config.ts](next.config.ts) 的 `experimental.turbopackAdditionalRoots: '../motet-ui'` 让 Turbopack 跟随链接读到 `dist/styles.css`；[app/globals.css](app/globals.css) 必须先 `@import 'tailwindcss'` 再 `@import 'motet-ui/styles.css'`。
+
+`AGENTS.md` 里由 `next dev` 自动写入、自动重建的块不要删：本项目是 Next.js 16.5.1，API 与训练数据里的 Next.js 有破坏性差异，写代码前查 `node_modules/next/dist/docs/`（有 `llms.txt`），并留意 deprecation 提示。
+
+## 架构（需要跨文件才能看清的部分）
+
+**状态中枢**：[app/page.tsx](app/page.tsx) 只渲染 [components/chat.tsx](components/chat.tsx)。后者是唯一的 `useChat()` 实例，同时持有 model、modes、theme、availability、activeId、会话列表、sidebar/dialog 状态；`MotetProvider`（等价于 `.motet` + `data-mt-theme`）把所有 `--mt-*` token 与库样式限定在内部。纯状态判定（何时刷新列表、能否删除、切换会话是否安全、模式钳制）抽在 [lib/chat-session.ts](lib/chat-session.ts)。服务端固定渲染 Obsidian，hydration 后才从 `localStorage` 同步主题，避免属性不匹配；portalled 浮层自行复制根主题。
+
+**流式链路**：
+```
+PromptComposer → sendMessage({text}, {body: {chatId, model, think, web}})
+  → POST /api/chat → streamText → toUIMessageStreamResponse({sendSources: true})
+  → useChat 增量更新 → toMotetParts() → <ChatMessage renderText renderStepDetail />
+```
+[lib/chat.ts](lib/chat.ts) 的 `toMotetParts(message, { streaming })` 是 AI SDK `UIMessage.parts` 与 motet-ui `ChatMessagePart[]` 之间唯一的映射：reasoning / tool 部分和一个 assistant 回合里的过程叙述合成一个 `process` part（`ProcessStep[]`），最后一个非空 text 是答案，之前的 text 变 `note`，`source-url` 汇成 `sources` part；`streaming` 决定 process 的 `running`/`done` 和 `ChatMessage` 的尾部光标/操作栏。库不带 Markdown 渲染器：[components/markdown.tsx](components/markdown.tsx) 用 `react-markdown` + `remark-gfm` 填 `renderText` / `renderStepDetail` 插槽，围栏代码块交给 `CodeBlock`；[app/globals.css](app/globals.css) 把 Typography 的 prose 颜色映射到 `--mt-*`，两种主题才都成立。
+
+**服务端单入口**：[app/api/chat/route.ts](app/api/chat/route.ts) 只有一个 `streamText` 调用。[lib/models.ts](lib/models.ts) 是 7 个模型的 registry（id / provider / keyEnv / `AIModelOption` 字段），[lib/providers.ts](lib/providers.ts) 用纯函数解析配置、key 集合与 provider 专属 thinking 选项（`providerOptionsFor`），再产出 `LanguageModel`。`Think` 是各 provider 不同选项，`Search` 走 DeepSeek Responses API（`deepseek.responses()` + `deepseek.tools.webSearch()`），因此 web 模式固定用 `deepseek-v4-pro`；非 DeepSeek 模型要先过滤历史里 `providerExecuted` 的 tool parts，否则会留下未回答的 function call。`toUIMessageStreamResponse` 的 `originalMessages` 开启持久化模式，`messageMetadata` 在 `start` / `finish` 写入 `modelId` / `durationSeconds`（分别用于消息的模型名标题和 process 头部耗时，所以切换选择器不会重标历史消息），`onEnd` 在流结束或用户 Stop 后存盘。`GET /api/models` 用 `force-dynamic` 每次请求读 env，把可用性降到前端的 `disabled` 选项与 `disabledModes`；缺 key 时 `POST /api/chat` 直接 400 报出 key 名，浏览器只拿到 model id 和 boolean。可选 `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` / `GOOGLE_BASE_URL`；Kimi / Qwen 固定中国端点。
+
+**会话历史**：[lib/db.ts](lib/db.ts) 懒打开 `data/chat.db`（`CHAT_DB_PATH` 可覆盖，`:memory:` 用于测试），[lib/history.ts](lib/history.ts) 放纯函数（UUID v4 校验、标题、损坏 JSON 容错、把 streaming part 收尾、按日期分组），[lib/history-store.ts](lib/history-store.ts) 把整条 `UIMessage[]` 以 JSON upsert 到单行。`GET /api/chats`、`GET|DELETE /api/chats/[id]` 配合 [components/chat-history.tsx](components/chat-history.tsx) / [components/delete-chat-dialog.tsx](components/delete-chat-dialog.tsx)；`chatId` 由客户端 `crypto.randomUUID()` 生成，第一次回复时会话隐式出现，没有 create 端点。切换会话是 `stop()` + `setMessages()`，下一次 `sendMessage` 会把恢复的历史一起 POST 回去。无登录，能访问同一服务的人看到同一份历史；SQLite 需要可写文件系统，目标是本地开发或单实例部署，不是 serverless。
+
+**已通过验证反推掉的库缺口**（README 记录了细节）：0.1.0 的 `.motet-animate-fade-in` 动画 `transform`，会盖掉 floating-ui 的内联 `transform` 使下拉菜单跑到左上角——库改为动画 `translate`，0.2.0 已发布该修复；`PromptComposer` 原先固定渲染三个模式 chip，app 只能用 CSS 隐藏 "Deep search"，现在库提供 `visibleModes` / `disabledModes` / `toolbar`，app 改用 prop 后删掉了那段 CSS。这类"宿主侧绕路 → 通用库 API"就是这个仓库的验证闭环。

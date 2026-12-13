@@ -65,14 +65,6 @@
   color: var(--mt-text-tertiary);
 }
 
-/* PromptComposer always renders three mode chips, with no switch to hide one.
-   Deep search has no matching DeepSeek capability in this demo, so remove it
-   (display:none also removes it from the tab order and the accessibility tree).
-   Without onAddAttachment, Deep search is the first button in the chip group. */
-.motet-chat-composer [aria-pressed]:first-child {
-  display: none;
-}
-
 /* A barely-there glow behind the new-conversation mark. It uses the theme's
    primary text color, so it stays neutral in both obsidian and paper. */
 .motet-chat-welcome {

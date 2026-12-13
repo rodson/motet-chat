@@ -63,6 +63,14 @@ describe('Chat delete confirmation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('leaves out the Deep search chip the demo has no capability for', () => {
+    render(<Chat />)
+
+    expect(screen.queryByRole('button', { name: 'Deep search' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Think' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument()
+  })
+
   it('shows the gated model selector inside the composer, with no Enter hint', async () => {
     const user = userEvent.setup()
     render(<Chat />)

@@ -43,7 +43,7 @@ Kimi 和千问走国内端点（`https://api.moonshot.cn/v1`、`https://dashscop
 
 `useChat` 的 `UIMessage` 也是「parts 数组」，所以只需要一个映射函数就能接上：[lib/chat.ts](lib/chat.ts) 的 `toMotetParts(message, { streaming })` 把一轮消息转成 `ChatMessagePart[]`：思考过或调用过工具的 assistant 回合变成一个 `process` part（每个 reasoning 和工具 part 各是一个步骤，中间文本是 `note` 步骤），后面跟着回答。
 
-> 已发布的 motet-ui 0.1.0 里，`.motet-animate-fade-in` 的 keyframes 动的是 `transform`，而 CSS 动画优先级高于行内样式，会盖掉 floating-ui 定位浮层用的行内 `transform`，导致 `ModelSelector` / `Select` 的菜单跑到页面左上角。库源码已改成动 `translate`（与 `transform` 叠加）根治；本项目目前链接本地库验证这个修复，若回到已发布的 0.1.0，需要恢复 `app/globals.css` 里的 `motet-portal-fade-in` 临时修正。
+> 已发布的 motet-ui 0.1.0 里，`.motet-animate-fade-in` 的 keyframes 动的是 `transform`，而 CSS 动画优先级高于行内样式，会盖掉 floating-ui 定位浮层用的行内 `transform`，导致 `ModelSelector` / `Select` 的菜单跑到页面左上角。库已改成动 `translate`（与 `transform` 叠加）根治，0.2.0 带上了这个修复，本项目不再需要 `motet-portal-fade-in` 临时修正。项目声明 `^0.2.0`，同时用 link 本地库继续验证尚未发布的修复。
 
 ## 流式链路
 
@@ -57,10 +57,10 @@ PromptComposer → sendMessage() → POST /api/chat（请求体带 chatId、mode
 - [components/chat.tsx](components/chat.tsx)：`useChat()` 默认打 `/api/chat`。`status` 为 `submitted` / `streaming` 时给最后一条 assistant 消息加 `streaming`，`ChatMessage` 就会显示尾部光标并暂时收起操作栏；`stop()` 接 Stop 按钮。
 - 过程块：`toMotetParts()` 在流式进行中给它 `status: 'running'`，结束后给 `'done'`，所以它在一轮进行中保持展开，结束后自行收起。路由在 `start` 记录 `metadata.modelId`、`finish` 记录 `metadata.durationSeconds`；前者决定消息头部的模型名，切换选择器不会改写历史消息的名字，后者显示为 `Worked for … · N steps`（中途 Stop 的回合只显示步数）。
 - `ModelSelector` 的 7 个 id 来自 [lib/models.ts](lib/models.ts)，`resolveModel()` 在服务端做白名单校验，路由再检查对应 key 是否已配。`Search` chip 只有同时满足 `DEEPSEEK_API_KEY` 已配 **且** 选中的是 DeepSeek 模型时才可用（`webSearchAllowed` + `disabledModes`）；切到别的供应商会自动关掉并禁用该 chip。联网搜索仍走 DeepSeek Responses API 的 `deepseek-v4-pro`，所以该回合标成 "DeepSeek V4 Pro"。
-- 三个模式 chip 的处理：`PromptComposer` 固定渲染三个，`modes` 是必填 prop，库没有隐藏单个 chip 的开关。
+- 模式 chip 的处理：`modes` 是必填 prop；`visibleModes={{ deepSearch: false }}` 去掉本 demo 不支持的 chip，`disabledModes` 在不可用时禁用 `Search`，`toolbar` 把 `ModelSelector` 放在 chip 旁边。库只渲染宿主要求的 chip，这里不再依赖它的内部 DOM。
   - `Think` → 请求体 `think`，由 `providerOptionsFor()` 映射为各供应商自己的选项（`deepseek.thinking`、`moonshotai.reasoningEffort`、`alibaba.enableThinking`、`openai.reasoningEffort`、`anthropic.thinking`/`effort`、`google.thinkingConfig`）；Kimi K3 与 Claude Opus 5.5 无法关闭思考，关闭时只降低 effort。推理流实时进过程块，显示为 `Thought:` 步骤。
   - `Search` → 请求体 `web`，走 Responses API（`deepseek.responses()` + `deepseek.tools.webSearch()`），因为 chat 端点会丢弃服务端工具；工具调用经 `isToolUIPart` / `getToolName` 映射成过程块里的步骤（`Searched the web: …`、`Opened a page: …`），`sendSources: true` 的 `source-url` 交给 `SourceCitations`。
-  - `Deep search` → DeepSeek 没有对应的「深度搜索」能力（`reasoningEffort` 只是思考强度），按「不支持就去掉」从页面移除：[app/globals.css](app/globals.css) 用 `display:none` 隐藏 chip 组的第一个按钮（同时移出 tab 顺序和无障碍树）。
+  - `Deep search` → DeepSeek 没有对应的「深度搜索」能力（`reasoningEffort` 只是思考强度），按「不支持就去掉」用 `visibleModes` 让这个 chip 不进入 DOM、tab 顺序和无障碍树。
 - 主题切换：侧边栏底部卡片里的太阳/月亮按钮切换 `MotetProvider` 的 `theme`（`obsidian` / `paper`），存到 localStorage 的 `motet-chat-theme`。服务端固定渲染 Obsidian，hydration 后才同步，避免属性不匹配；portal 浮层会自动复制根的主题。
 
 ## 历史会话

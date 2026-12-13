@@ -300,6 +300,7 @@ export function Chat() {
               isStreaming={busy}
               modes={modes}
               onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
+              visibleModes={{ deepSearch: false }}
               disabledModes={{ web: !searchAllowed }}
               toolbar={modelControl}
               placeholder="Ask anything…"
