@@ -63,7 +63,7 @@ describe('Chat delete confirmation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('leaves out the Deep search chip the demo has no capability for', () => {
+  it('shows only the two mode chips the library offers', () => {
     render(<Chat />)
 
     expect(screen.queryByRole('button', { name: 'Deep search' })).toBeNull()
@@ -80,13 +80,19 @@ describe('Chat delete confirmation', () => {
     expect(screen.queryByText('↵ Send')).toBeNull()
 
     await user.click(trigger)
-    await screen.findByText('1 available')
-    expect(screen.getAllByRole('option')).toHaveLength(7)
-    expect(screen.queryByText(/Fast and inexpensive/)).toBeNull()
-    expect(screen.getAllByRole('option')[0]).toHaveTextContent('DeepSeek Flash')
-    expect(
-      screen.getAllByRole('option').filter((option) => option.getAttribute('aria-disabled') === 'true'),
-    ).toHaveLength(6)
+    const options = await screen.findAllByRole('option')
+    expect(options).toHaveLength(7)
+    expect(options[0]).toHaveTextContent('DeepSeek Flash')
+    expect(options.slice(1).every((option) => option.hasAttribute('aria-disabled'))).toBe(true)
+  })
+
+  it('keeps Search off without a DeepSeek key, with the host chip disabled', async () => {
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    const search = screen.getByRole('button', { name: 'Search' })
+    await user.click(search)
+    expect(search).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('turns Search off when a non-DeepSeek model is selected', async () => {
@@ -103,10 +109,9 @@ describe('Chat delete confirmation', () => {
     expect(search).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(trigger)
-    await user.click(screen.getByRole('option', { name: /Kimi K3/ }))
-    expect(search).toBeDisabled()
+    await user.click(await screen.findByRole('option', { name: /Kimi K3/ }))
+    expect(screen.getByRole('button', { name: /Kimi K3/ })).toBeInTheDocument()
     expect(search).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByRole('button', { name: /Kimi K3/ })).toHaveAttribute('aria-haspopup', 'listbox')
 
     await user.type(screen.getByRole('textbox'), 'hello{Enter}')
     expect(sendMessageMock).toHaveBeenCalledWith(

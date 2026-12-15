@@ -70,12 +70,8 @@ describe('model gating', () => {
   })
 
   it('turns web search off when DeepSeek is not configured', () => {
-    expect(clampWebMode({ deepSearch: false, think: true, web: true }, false)).toEqual({
-      deepSearch: false, think: true, web: false,
-    })
-    expect(clampWebMode({ deepSearch: true, think: false, web: true }, true)).toEqual({
-      deepSearch: true, think: false, web: true,
-    })
+    expect(clampWebMode({ think: true, web: true }, false)).toEqual({ think: true, web: false })
+    expect(clampWebMode({ think: false, web: true }, true)).toEqual({ think: false, web: true })
   })
 })
 
@@ -83,6 +79,6 @@ describe('fail-closed on a failed availability request', () => {
   it('disables everything, clears the selection and blocks web search', () => {
     expect(isModelEnabled('deepseek-flash', null)).toBe(false)
     expect(selectModel('deepseek-flash', null)).toBe('')
-    expect(clampWebMode({ deepSearch: false, think: true, web: true }, false).web).toBe(false)
+    expect(clampWebMode({ think: true, web: true }, false).web).toBe(false)
   })
 })

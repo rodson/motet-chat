@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UIMessage } from 'ai'
-import { toMotetParts, resolveModel, readModelName, MODELS } from './chat'
+import { toMotetParts, resolveModel, readModelName, formatDoneLabel, MODELS } from './chat'
 
 const message = (parts: unknown[], metadata?: unknown): UIMessage =>
   ({ id: 'a1', role: 'assistant', parts, metadata }) as unknown as UIMessage
@@ -39,7 +39,7 @@ describe('toMotetParts', () => {
     ])
   })
 
-  it('puts one process part first, then the answer and the sources', () => {
+  it('puts one process part first, then the answer; the library has no sources part', () => {
     const parts = [
       { type: 'step-start' },
       reasoning('Let me look'),
@@ -60,8 +60,12 @@ describe('toMotetParts', () => {
         ],
       },
       { type: 'text', text: 'Thirteen games.' },
-      { type: 'sources', sources: [{ id: 's1', title: 'A', url: 'https://example.com/a' }] },
     ])
+  })
+
+  it('ignores source-url parts the library can no longer render', () => {
+    const parts = [text('Answer.'), { type: 'source-url', sourceId: 's1', url: 'https://example.com/a', title: 'A' }]
+    expect(toMotetParts(message(parts), { streaming: false })).toEqual([{ type: 'text', text: 'Answer.' }])
   })
 
   it('marks the block running while the turn streams, whatever the steps say', () => {
@@ -173,6 +177,23 @@ describe('toMotetParts', () => {
       { id: 'c8', kind: 'tool', label: 'Ran webSearch', detail: 'boom', status: 'error' },
       { id: 'c7-q0', kind: 'search', label: 'Searched the web: y', status: 'error' },
     ])
+  })
+})
+
+describe('formatDoneLabel', () => {
+  it('shows the whole-second duration and the step count', () => {
+    expect(formatDoneLabel({ durationSeconds: 12, stepCount: 3 })).toBe('Worked for 12s · 3 steps')
+    expect(formatDoneLabel({ durationSeconds: 0, stepCount: 0 })).toBe('Worked for 0s · 0 steps')
+  })
+
+  it('rounds a fractional duration to one decimal', () => {
+    expect(formatDoneLabel({ durationSeconds: 12.25, stepCount: 2 })).toBe('Worked for 12.3s · 2 steps')
+  })
+
+  it('falls back to Done for an unknown or invalid duration', () => {
+    expect(formatDoneLabel({ durationSeconds: null, stepCount: 4 })).toBe('Done · 4 steps')
+    expect(formatDoneLabel({ durationSeconds: -1, stepCount: 1 })).toBe('Done · 1 steps')
+    expect(formatDoneLabel({ durationSeconds: Number.NaN, stepCount: 1 })).toBe('Done · 1 steps')
   })
 })
 

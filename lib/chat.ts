@@ -1,5 +1,5 @@
 import { getToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from 'ai'
-import type { ChatMessagePart, CitationSource, ProcessStep } from 'motet-ui'
+import type { ChatMessagePart, ProcessStep } from 'motet-ui'
 
 export { MODELS, resolveModel, readModelName } from './models'
 
@@ -9,6 +9,21 @@ const LABELS = { thinking: 'Thought', search: 'Searched the web', open: 'Opened 
 /** The first non-empty paragraph, with its whitespace collapsed. */
 function firstLine(text: string): string {
   return text.split(/\n\s*\n/).map((block) => block.replace(/\s+/g, ' ').trim()).find(Boolean) ?? ''
+}
+
+/** Restores the step count the library's default done label dropped. */
+export function formatDoneLabel({
+  durationSeconds,
+  stepCount,
+}: {
+  durationSeconds: number | null
+  stepCount: number
+}): string {
+  const known = typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds >= 0
+  const duration = known
+    ? `Worked for ${Number.isInteger(durationSeconds) ? durationSeconds : durationSeconds.toFixed(1)}s`
+    : 'Done'
+  return `${duration} · ${stepCount} steps`
 }
 
 /** Seconds the turn took, when the route recorded them. */
@@ -93,7 +108,6 @@ function toolSteps(part: ToolUIPart | DynamicToolUIPart): ProcessStep[] {
  */
 export function toMotetParts(message: UIMessage, { streaming }: { streaming: boolean }): ChatMessagePart[] {
   const parts: ChatMessagePart[] = []
-  const sources: CitationSource[] = []
 
   if (message.role === 'user') {
     for (const part of message.parts) {
@@ -126,9 +140,6 @@ export function toMotetParts(message: UIMessage, { streaming }: { streaming: boo
           steps.push({ id: `note-${index}`, kind: 'note', label: part.text })
         }
         break
-      case 'source-url':
-        sources.push({ id: part.sourceId, title: part.title ?? part.url, url: part.url })
-        break
     }
   })
 
@@ -147,7 +158,6 @@ export function toMotetParts(message: UIMessage, { streaming }: { streaming: boo
     }
   }
 
-  // ChatMessage shows one source list per message, after the text.
-  if (sources.length > 0) parts.push({ type: 'sources', sources })
+  // The library no longer has a `sources` part, so `source-url` parts stay undrawn.
   return parts
 }

@@ -37,13 +37,24 @@ Kimi 和千问走国内端点（`https://api.moonshot.cn/v1`、`https://dashscop
 
 1. `pnpm add motet-ui`，然后在 [app/globals.css](app/globals.css) 里 `@import 'motet-ui/styles.css'` 一次（放在 `@import 'tailwindcss'` 之后）。库不强制 Tailwind，但用了就必须是 v4。
 2. 用 [MotetProvider](components/chat.tsx) 包住页面（等价于 `<div className="motet" data-mt-theme="obsidian">`）。所有 `--mt-*` 设计令牌和 `.motet` 作用域样式只在它内部生效。
-3. 聊天组件从 `motet-ui` 引入：`ChatMessage`、`PromptComposer`、`ModelSelector`。关键是 `ChatMessage` 不接受一整段字符串，它接受 `parts`：`text` / `reasoning` / `tool` / `process` / `code` / `sources` / `file` / `data`，每种 part 由库里对应的组件渲染（`reasoning` → `ThinkingAccordion`、`tool` → `ToolCallCard`、`process` → `ProcessTimeline`）。
+3. 聊天组件从 `motet-ui` 引入：`ChatMessage`、`PromptComposer`，以及 `Select` / `Button` 原语和 `useStickyScroll`。`ChatMessage` 不接受一整段字符串，它接受 `parts`；当前本地构建只有两种 part：`text`（assistant 文本默认走库内置 Markdown）和 `process`（由 `ProcessTimeline` 渲染）。`PromptComposer` 同时给 `modes` 与 `onModesChange` 时会渲染自带的两个模式 chip，并有 `toolbar` 插槽；本项目用插槽放宿主自绘的 chip 和模型选择器，不给 `modes`。
 
-库不内置 Markdown renderer；[components/markdown.tsx](components/markdown.tsx) 把 `react-markdown` + `remark-gfm` 接到 `renderText`，围栏代码块交给 `CodeBlock`，`.motet .markdown` 把 Typography 的 prose 颜色映射到 `--mt-*`，两个主题都保持原生观感。
+库内置的 Markdown renderer 负责回答正文，围栏代码块交给 `CodeBlock`；app 不再带 `react-markdown` / `remark-gfm` / `@tailwindcss/typography`，也不再用 `renderText` 插槽。思考步骤正文退回纯文本，链接不再自动开新标签，图片被丢弃。[app/globals.css](app/globals.css) 只留两条 `@import` 和欢迎页的微光。
 
 `useChat` 的 `UIMessage` 也是「parts 数组」，所以只需要一个映射函数就能接上：[lib/chat.ts](lib/chat.ts) 的 `toMotetParts(message, { streaming })` 把一轮消息转成 `ChatMessagePart[]`：思考过或调用过工具的 assistant 回合变成一个 `process` part（每个 reasoning 和工具 part 各是一个步骤，中间文本是 `note` 步骤），后面跟着回答。
 
-> 已发布的 motet-ui 0.1.0 里，`.motet-animate-fade-in` 的 keyframes 动的是 `transform`，而 CSS 动画优先级高于行内样式，会盖掉 floating-ui 定位浮层用的行内 `transform`，导致 `ModelSelector` / `Select` 的菜单跑到页面左上角。库已改成动 `translate`（与 `transform` 叠加）根治，0.2.0 带上了这个修复，本项目不再需要 `motet-portal-fade-in` 临时修正。项目声明 `^0.2.0`，同时用 link 本地库继续验证尚未发布的修复。
+> 已发布的 motet-ui 0.1.0 里，`.motet-animate-fade-in` 的 keyframes 动的是 `transform`，而 CSS 动画优先级高于行内样式，会盖掉 floating-ui 定位浮层用的行内 `transform`，导致弹层跑到页面左上角。库已改成动 `translate`（与 `transform` 叠加）根治，0.2.0 带上了这个修复，本项目不再需要 `motet-portal-fade-in` 临时修正。本地 0.5.0 构建删除了 `ModelSelector`，宿主选择器改用 console 组的 `Select`，它的 portal 菜单正依赖这个修复。项目声明 `^0.2.0`，同时用 link 本地构建继续验证尚未发布的变化。
+
+### 宿主拥有的控件与尚存缺口
+
+库这轮精简掉若干组件和 prop，宿主自己接管这些控件和内容，不改库内部 DOM：
+
+- `ModelSelector` 被删除。[components/model-picker.tsx](components/model-picker.tsx) 用库的 `Select` 接 [lib/models.ts](lib/models.ts) 的宿主注册表。为了让没配 key 的模型「可见但不可选」，给库补了通用的 `SelectOption.disabled`（含测试、文档和 changeset）；改库后必须重新构建 `../motet-ui`。详细选项行（`description` / `tag` / `icon`）和「N available」计数已不存在，选择器只有模型名。
+- `visibleModes` / `disabledModes` 被删除。[components/mode-chips.tsx](components/mode-chips.tsx) 在 `toolbar` 里用两个 `Button` 自绘 chip，带 `aria-pressed`，联网不可用时禁用 `Search`；[lib/chat-session.ts](lib/chat-session.ts) 的 `clampWebMode` 仍兜底，保证 `web` 不会出现在不允许的请求里。
+- `sources` part、`CitationSource` 和 `SourceCitations` 被删除。`sendSources: true` 仍会发出 `source-url` part，[components/message-citations.tsx](components/message-citations.tsx) 在 assistant 消息后面渲染去重、只放行 http(s) 的「Sources」列表。
+- `ChatMessage` 的头像改为 opt-in，宿主传入 `MotetChatMark`；`processLabels.formatDone` 把步数补回 `Worked for …s · N steps` 的头部。
+- `useStickyScroll` 替掉了手写的 `scrollTop` effect：流式贴底，读者上滚超过默认 48px 阈值时暂停跟随，新回合或恢复会话用 `follow(true)` 强制贴底。
+- 尚存缺口：库新增的 `motet-ui/ai-sdk` `toMotetParts()` 适配器是通用实现，没有 DeepSeek 联网搜索的 action 解析、中间叙述转 `note` 步骤、「最后一个非空 text 才是回答」这些规则，所以 [lib/chat.ts](lib/chat.ts) 继续用自己的映射函数；引用和步骤正文也是宿主渲染而非库的 part。
 
 ## 流式链路
 
@@ -55,12 +66,11 @@ PromptComposer → sendMessage() → POST /api/chat（请求体带 chatId、mode
 
 - [app/api/chat/route.ts](app/api/chat/route.ts)：API key 只在服务端。[lib/providers.ts](lib/providers.ts) 把选中的 id（来自 [lib/models.ts](lib/models.ts) 注册表）映射成一个 `LanguageModel` 和该供应商专属的 thinking 选项，因此仍然只有一次 `streamText` 调用。用 `convertToModelMessages` 把 UI 消息转成模型消息，`toUIMessageStreamResponse` 输出 `useChat` 能读的 SSE 流；`onError` 把流式错误翻成可读提示，缺 key 则在流式开始前直接 400。请求体带 `chatId`，流结束时用 `onEnd` 保存更新后的消息列表（见[历史会话](#历史会话)）。系统提示词要求模型用提问的语言回答。
 - [components/chat.tsx](components/chat.tsx)：`useChat()` 默认打 `/api/chat`。`status` 为 `submitted` / `streaming` 时给最后一条 assistant 消息加 `streaming`，`ChatMessage` 就会显示尾部光标并暂时收起操作栏；`stop()` 接 Stop 按钮。
-- 过程块：`toMotetParts()` 在流式进行中给它 `status: 'running'`，结束后给 `'done'`，所以它在一轮进行中保持展开，结束后自行收起。路由在 `start` 记录 `metadata.modelId`、`finish` 记录 `metadata.durationSeconds`；前者决定消息头部的模型名，切换选择器不会改写历史消息的名字，后者显示为 `Worked for … · N steps`（中途 Stop 的回合只显示步数）。
-- `ModelSelector` 的 7 个 id 来自 [lib/models.ts](lib/models.ts)，`resolveModel()` 在服务端做白名单校验，路由再检查对应 key 是否已配。`Search` chip 只有同时满足 `DEEPSEEK_API_KEY` 已配 **且** 选中的是 DeepSeek 模型时才可用（`webSearchAllowed` + `disabledModes`）；切到别的供应商会自动关掉并禁用该 chip。联网搜索仍走 DeepSeek Responses API 的 `deepseek-v4-pro`，所以该回合标成 "DeepSeek V4 Pro"。
-- 模式 chip 的处理：`modes` 是必填 prop；`visibleModes={{ deepSearch: false }}` 去掉本 demo 不支持的 chip，`disabledModes` 在不可用时禁用 `Search`，`toolbar` 把 `ModelSelector` 放在 chip 旁边。库只渲染宿主要求的 chip，这里不再依赖它的内部 DOM。
+- 过程块：`toMotetParts()` 在流式进行中给它 `status: 'running'`，结束后给 `'done'`，配合 `ChatMessage` 的 `streaming` 决定展开与收起。路由在 `start` 记录 `metadata.modelId`、`finish` 记录 `metadata.durationSeconds`；前者决定消息头部的模型名，切换选择器不会改写历史消息的名字；[lib/chat.ts](lib/chat.ts) 的 `formatDoneLabel()` 让后者显示为 `Worked for …s · N steps`（没有耗时时 `Done · N steps`）。
+- 选择器的 7 个 id 来自 [lib/models.ts](lib/models.ts)，`resolveModel()` 在服务端做白名单校验，路由再检查对应 key 是否已配。`Search` chip 只有同时满足 `DEEPSEEK_API_KEY` 已配 **且** 选中的是 DeepSeek 模型时才真正生效（`webSearchAllowed` + `clampWebMode`）；切到别的供应商会自动关掉并禁用 chip。联网搜索仍走 DeepSeek Responses API 的 `deepseek-v4-pro`，所以该回合标成 "DeepSeek V4 Pro"。
+- 模式 chip 是宿主用 `Button` 自绘的，放在 `PromptComposer` 的 `toolbar` 里、选择器旁边；不给 `modes`，库自带的 chip 就不会渲染，也没有「Deep search」chip 需要隐藏。
   - `Think` → 请求体 `think`，由 `providerOptionsFor()` 映射为各供应商自己的选项（`deepseek.thinking`、`moonshotai.reasoningEffort`、`alibaba.enableThinking`、`openai.reasoningEffort`、`anthropic.thinking`/`effort`、`google.thinkingConfig`）；Kimi K3 与 Claude Opus 5.5 无法关闭思考，关闭时只降低 effort。推理流实时进过程块，显示为 `Thought:` 步骤。
-  - `Search` → 请求体 `web`，走 Responses API（`deepseek.responses()` + `deepseek.tools.webSearch()`），因为 chat 端点会丢弃服务端工具；工具调用经 `isToolUIPart` / `getToolName` 映射成过程块里的步骤（`Searched the web: …`、`Opened a page: …`），`sendSources: true` 的 `source-url` 交给 `SourceCitations`。
-  - `Deep search` → DeepSeek 没有对应的「深度搜索」能力（`reasoningEffort` 只是思考强度），按「不支持就去掉」用 `visibleModes` 让这个 chip 不进入 DOM、tab 顺序和无障碍树。
+  - `Search` → 请求体 `web`，走 Responses API（`deepseek.responses()` + `deepseek.tools.webSearch()`），因为 chat 端点会丢弃服务端工具；工具调用经 `isToolUIPart` / `getToolName` 映射成过程块里的步骤（`Searched the web: …`、`Opened a page: …`）。`sendSources: true` 的 `source-url` 由宿主的引用列表渲染，不再走库的 part。
 - 主题切换：侧边栏底部卡片里的太阳/月亮按钮切换 `MotetProvider` 的 `theme`（`obsidian` / `paper`），存到 localStorage 的 `motet-chat-theme`。服务端固定渲染 Obsidian，hydration 后才同步，避免属性不匹配；portal 浮层会自动复制根的主题。
 
 ## 历史会话
@@ -77,4 +87,4 @@ GET /api/chats → 侧栏列表 → GET /api/chats/[id] → setMessages() → �
 
 ## 想扩展成真正的 agent
 
-联网搜索已经是服务端工具（`webSearch`）了，[lib/chat.ts](lib/chat.ts) 也已有 `isToolUIPart` / `getToolName` 的 `tool` 映射。要接**自己定义的工具**，再按官方 [AI SDK 指南](https://rodson.github.io/motet-ui/zh/docs/ai-sdk/) 给 `streamText` 加 `tools` + `stopWhen: isStepCount(…)`，工具调用就会同样显示为过程块里的 `Ran <name>` 步骤；`source-url` → `SourceCitations` 已经接好。Markdown 已经接好：[components/markdown.tsx](components/markdown.tsx) 用 `react-markdown` + `remark-gfm` 配合 `@tailwindcss/typography`，通过 `ChatMessage` 的 `renderText` 插槽传 `renderMarkdown` 渲染回答，通过 `renderStepDetail` 渲染思考步骤的正文，围栏代码块交给 `CodeBlock`，并在 `app/globals.css` 里把 prose 颜色映射到 `--mt-*`。库本身不内置 Markdown renderer。
+联网搜索已经是服务端工具（`webSearch`）了，[lib/chat.ts](lib/chat.ts) 也已有 `isToolUIPart` / `getToolName` 的 `tool` 映射。要接**自己定义的工具**，再按官方 [AI SDK 指南](https://rodson.github.io/motet-ui/zh/docs/ai-sdk/) 给 `streamText` 加 `tools` + `stopWhen: isStepCount(…)`，工具调用就会同样显示为过程块里的 `Ran <name>` 步骤。Markdown 由库负责：回答正文用内置 renderer，围栏代码块交给 `CodeBlock`，思考步骤正文是纯文本。`useStickyScroll` 让对话列表随流式内容贴底，并在读者上滚时暂停跟随。

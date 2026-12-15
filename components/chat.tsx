@@ -3,18 +3,21 @@
 import { useChat } from '@ai-sdk/react'
 import {
   ChatMessage,
-  ModelSelector,
   MotetProvider,
   PromptComposer,
+  useStickyScroll,
   type ComposerModes,
 } from 'motet-ui'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
+import { ModelPicker } from './model-picker'
+import { ModeChips } from './mode-chips'
+import { MessageCitations } from './message-citations'
+import { MotetChatMark } from './motet-chat-mark'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
-import { renderMarkdown, renderStepDetail } from './markdown'
-import { MODELS, readModelName, toMotetParts } from '@/lib/chat'
+import { formatDoneLabel, readModelName, toMotetParts } from '@/lib/chat'
 import { clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat, webSearchAllowed } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
@@ -30,7 +33,7 @@ export function Chat() {
   // Server HTML is always Obsidian; read the stored theme after hydration so
   // React never patches an attribute mismatch.
   const [theme, setTheme] = useState<MotetTheme>('obsidian')
-  const [modes, setModes] = useState<ComposerModes>({ deepSearch: false, think: true, web: false })
+  const [modes, setModes] = useState<ComposerModes>({ think: true, web: false })
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
@@ -40,7 +43,7 @@ export function Chat() {
   // null means a new-conversation draft: the id appears on the first send.
   const chatIdRef = useRef<string | null>(null)
   const prevStatus = useRef(status)
-  const thread = useRef<HTMLDivElement>(null)
+  const { ref: thread, follow } = useStickyScroll<HTMLDivElement>()
 
   useEffect(() => {
     setTheme(parseTheme(localStorage.getItem(STORAGE_KEY)))
@@ -113,11 +116,10 @@ export function Chat() {
   const busy = status === 'submitted' || status === 'streaming'
   const lastId = messages.at(-1)?.id
 
-  // Only the thread scrolls, never the page.
-  useEffect(() => {
-    const el = thread.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages])
+  // Only the thread scrolls, never the page; the reader scrolling up pauses following.
+  useLayoutEffect(() => {
+    follow()
+  }, [messages, status, error, follow])
 
   const newChat = () => {
     stop()
@@ -145,6 +147,7 @@ export function Chat() {
       setActiveId(id)
       clearError()
       setHistoryError(null)
+      follow(true)
     } catch (cause) {
       setHistoryError(cause instanceof Error ? cause.message : 'Could not load conversation')
     } finally {
@@ -187,27 +190,19 @@ export function Chat() {
     chatIdRef.current = chatId
     setActiveId(chatId)
     void sendMessage({ text }, { body: { chatId, model, think: modes.think, web: modes.web } })
+    follow(true)
     setInput('')
   }
 
   const searchAllowed = webSearchAllowed(model, availability?.webSearch ?? false)
-  const modelControl = availability?.available.length === 0 ? (
-    <button type="button" disabled className="h-8 rounded-full border border-[var(--mt-border-default)] px-3 text-xs text-[var(--mt-text-secondary)]">
-      未配置模型
-    </button>
-  ) : (
-    <ModelSelector
-      models={MODELS.map((item) => ({
-        ...item,
-        disabled: !isModelEnabled(item.id, availability?.available ?? null),
-      }))}
+  const modelControl = (
+    <ModelPicker
+      available={availability?.available ?? null}
       value={model}
       onChange={(id) => {
         setModel(id)
         setModes((current) => clampWebMode(current, webSearchAllowed(id, availability?.webSearch ?? false)))
       }}
-      itemLayout="name-only"
-      compact
     />
   )
 
@@ -267,16 +262,18 @@ export function Chat() {
                 </div>
               )}
               {messages.map((message) => (
-                <ChatMessage
-                  key={message.id}
-                  id={message.id}
-                  role={message.role === 'user' ? 'user' : 'assistant'}
-                  parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
-                  modelName={message.role === 'assistant' ? readModelName(message.metadata) : undefined}
-                  streaming={busy && message.role === 'assistant' && message.id === lastId}
-                  renderText={message.role === 'assistant' ? renderMarkdown : undefined}
-                  renderStepDetail={message.role === 'assistant' ? renderStepDetail : undefined}
-                />
+                <div key={message.id} className="flex flex-col gap-3">
+                  <ChatMessage
+                    id={message.id}
+                    role={message.role === 'user' ? 'user' : 'assistant'}
+                    parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
+                    modelName={message.role === 'assistant' ? readModelName(message.metadata) : undefined}
+                    streaming={busy && message.role === 'assistant' && message.id === lastId}
+                    avatar={message.role === 'assistant' ? <MotetChatMark size={18} /> : undefined}
+                    processLabels={{ formatDone: formatDoneLabel }}
+                  />
+                  {message.role === 'assistant' && <MessageCitations parts={message.parts} />}
+                </div>
               ))}
               {(modelsError || availability?.available.length === 0) && (
                 <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
@@ -298,11 +295,16 @@ export function Chat() {
               onSubmit={send}
               onStop={() => stop()}
               isStreaming={busy}
-              modes={modes}
-              onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
-              visibleModes={{ deepSearch: false }}
-              disabledModes={{ web: !searchAllowed }}
-              toolbar={modelControl}
+              toolbar={
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <ModeChips
+                    modes={modes}
+                    onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
+                    webAllowed={searchAllowed}
+                  />
+                  {modelControl}
+                </div>
+              }
               placeholder="Ask anything…"
               className="motet-chat-composer"
             />

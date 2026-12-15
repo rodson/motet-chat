@@ -20,7 +20,7 @@ interface ChatRequest {
 const SYSTEM = "You are a concise, friendly assistant. Reply in the same language as the user's message. Keep answers short and direct."
 
 const responseOptions = {
-  // Sends the `source-url` parts that SourceCitations renders.
+  // Keeps `source-url` parts in the stream for the host's citation list.
   sendSources: true,
   onError: (error: unknown) => {
     console.error('[api/chat]', error)
