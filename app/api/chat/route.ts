@@ -17,7 +17,7 @@ interface ChatRequest {
 const SYSTEM = "You are a concise, friendly assistant. Reply in the same language as the user's message. Keep answers short and direct."
 
 const responseOptions = {
-  // Keeps `source-url` parts in the stream for the host's citation list.
+  // Keeps `source-url` parts in the stream for the library's sources popover.
   sendSources: true,
   onError: (error: unknown) => {
     console.error('[api/chat]', error)
@@ -53,24 +53,7 @@ export async function POST(req: Request) {
     parts: message.parts.filter((part) => !(isToolUIPart(part) && part.providerExecuted)),
   }))
   const messages = await convertToModelMessages(history, { ignoreIncompleteToolCalls: true })
-  // originalMessages enables persistence mode (the response gets a stable id),
-  // and onEnd saves the updated list even when the client stopped the stream.
   const startedAt = Date.now()
-  const streamOptions = (originalMessages: UIMessage[]) => ({
-    ...responseOptions,
-    originalMessages,
-    generateMessageId: generateId,
-    // The process block's header shows how long the turn worked; the start
-    // event carries the model that produced it into message.metadata.
-    messageMetadata: ({ part }: { part: { type: string } }) => {
-      if (part.type === 'start') return { modelId }
-      if (part.type === 'finish') return { durationSeconds: (Date.now() - startedAt) / 1000 }
-      return undefined
-    },
-    onEnd: ({ messages }: { messages: UIMessage[] }) =>
-      saveChat({ id: chatId, messages: finalizeMessages(messages) }),
-  })
-
   const result = streamText({
     model: languageModel,
     system: SYSTEM,
@@ -79,5 +62,20 @@ export async function POST(req: Request) {
     stopWhen: web ? stepCountIs(5) : undefined,
     providerOptions: providerOptionsFor(modelId, think !== false),
   })
-  return result.toUIMessageStreamResponse(streamOptions(uiMessages))
+  // originalMessages enables persistence mode (the response gets a stable id),
+  // and onEnd saves the updated list even when the client stopped the stream.
+  return result.toUIMessageStreamResponse({
+    ...responseOptions,
+    originalMessages: uiMessages,
+    generateMessageId: generateId,
+    // The process block's header shows how long the turn worked; the start
+    // event records which model answered in the stored message metadata.
+    messageMetadata: ({ part }: { part: { type: string } }) => {
+      if (part.type === 'start') return { modelId }
+      if (part.type === 'finish') return { durationSeconds: (Date.now() - startedAt) / 1000 }
+      return undefined
+    },
+    onEnd: ({ messages }: { messages: UIMessage[] }) =>
+      saveChat({ id: chatId, messages: finalizeMessages(messages) }),
+  })
 }

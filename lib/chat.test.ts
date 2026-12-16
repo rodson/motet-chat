@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UIMessage } from 'ai'
-import { toMotetParts, resolveModel, readModelName, formatDoneLabel, MODELS } from './chat'
+import { toMotetParts, resolveModel, formatDoneLabel, MODELS } from './chat'
 
 const message = (parts: unknown[], metadata?: unknown): UIMessage =>
   ({ id: 'a1', role: 'assistant', parts, metadata }) as unknown as UIMessage
@@ -18,8 +18,8 @@ const open = (url: string, toolCallId = 'c2') => ({
   output: { status: 'completed', action: { type: 'open_page', url } }, providerExecuted: true,
 })
 
-const stepsOf = (parts: unknown[], streaming = false) => {
-  const block = toMotetParts(message(parts), { streaming }).find((part) => part.type === 'process')
+const stepsOf = (parts: unknown[]) => {
+  const block = toMotetParts(message(parts)).find((part) => part.type === 'process')
   return block?.type === 'process' ? block.steps : undefined
 }
 
@@ -31,14 +31,14 @@ const tavily = (queries: string[] = ['nba']) => ({
 describe('toMotetParts', () => {
   it('keeps a user message as its text parts', () => {
     const user = { id: 'u1', role: 'user', parts: [text('one'), text('two')] } as unknown as UIMessage
-    expect(toMotetParts(user, { streaming: false })).toEqual([
+    expect(toMotetParts(user)).toEqual([
       { type: 'text', text: 'one' },
       { type: 'text', text: 'two' },
     ])
   })
 
   it('leaves a turn without reasoning or tools as plain text', () => {
-    expect(toMotetParts(message([text('one'), { type: 'step-start' }, text('two')]), { streaming: false })).toEqual([
+    expect(toMotetParts(message([text('one'), { type: 'step-start' }, text('two')]))).toEqual([
       { type: 'text', text: 'one' },
       { type: 'text', text: 'two' },
     ])
@@ -53,7 +53,7 @@ describe('toMotetParts', () => {
       text('Thirteen games.'),
       { type: 'source-url', sourceId: 's1', url: 'https://example.com/a', title: 'A' },
     ]
-    expect(toMotetParts(message(parts, { durationSeconds: 47.2 }), { streaming: false })).toEqual([
+    expect(toMotetParts(message(parts, { durationSeconds: 47.2 }))).toEqual([
       {
         type: 'process',
         status: 'done',
@@ -71,7 +71,7 @@ describe('toMotetParts', () => {
 
   it('maps source-url parts to a sources part', () => {
     const parts = [text('Answer.'), { type: 'source-url', sourceId: 's1', url: 'https://example.com/a', title: 'A' }]
-    expect(toMotetParts(message(parts), { streaming: false })).toEqual([
+    expect(toMotetParts(message(parts))).toEqual([
       { type: 'text', text: 'Answer.' },
       { type: 'sources', sources: [{ id: 's1', title: 'A', url: 'https://example.com/a' }] },
     ])
@@ -88,7 +88,7 @@ describe('toMotetParts', () => {
         },
       },
     ]
-    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toEqual({
+    expect(toMotetParts(message(parts)).at(-1)).toEqual({
       type: 'sources',
       sources: [{ id: 'https://espn.test/nba', title: 'Scores', url: 'https://espn.test/nba', favicon: 'https://cdn.test/fav.png' }],
     })
@@ -103,7 +103,7 @@ describe('toMotetParts', () => {
         output: { action: { type: 'search', queries: ['x'] }, results: [{ title: 'From tool', url: 'https://x.test/p' }] },
       },
     ]
-    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toMatchObject({
+    expect(toMotetParts(message(parts)).at(-1)).toMatchObject({
       type: 'sources', sources: [{ id: 's1', title: 'From source', url: 'https://x.test/p' }],
     })
   })
@@ -113,7 +113,7 @@ describe('toMotetParts', () => {
       type: 'tool-webSearch', toolCallId: 'c1', state: 'output-available', input: {},
       output: { action: { type: 'search', queries: ['x'] }, results: [{ title: 'Page', url: 'https://x.test/p#ws_call_id=call_1' }] },
     }]
-    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toEqual({
+    expect(toMotetParts(message(parts)).at(-1)).toEqual({
       type: 'sources', sources: [{ id: 'https://x.test/p', title: 'Page', url: 'https://x.test/p' }],
     })
   })
@@ -128,19 +128,18 @@ describe('toMotetParts', () => {
         output: { action: { type: 'search', queries: ['x'] }, results: [{ title: 'Safe', url: 'https://x.test/p', favicon: 'javascript:alert(1)' }] },
       },
     ]
-    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toEqual({
+    expect(toMotetParts(message(parts)).at(-1)).toEqual({
       type: 'sources', sources: [{ id: 'https://x.test/p', title: 'Safe', url: 'https://x.test/p' }],
     })
   })
 
-  it('marks the block running while the turn streams, whatever the steps say', () => {
+  it('leaves process liveness to ChatMessage, so the adapter always emits done', () => {
     const parts = [reasoning('Done thinking'), text('Answer')]
-    expect(toMotetParts(message(parts), { streaming: true })[0]).toMatchObject({ type: 'process', status: 'running' })
-    expect(toMotetParts(message(parts), { streaming: false })[0]).toMatchObject({ status: 'done' })
+    expect(toMotetParts(message(parts))[0]).toMatchObject({ type: 'process', status: 'done' })
   })
 
   it('reads the duration from message metadata and ignores anything else', () => {
-    const block = (metadata: unknown) => toMotetParts(message([reasoning('x'), text('y')], metadata), { streaming: false })[0]
+    const block = (metadata: unknown) => toMotetParts(message([reasoning('x'), text('y')], metadata))[0]
     expect(block({ durationSeconds: 0 })).toMatchObject({ durationSeconds: 0 })
     expect(block({ durationSeconds: 12.5 })).toMatchObject({ durationSeconds: 12.5 })
     expect(block({})).toMatchObject({ durationSeconds: null })
@@ -152,7 +151,7 @@ describe('toMotetParts', () => {
 
   it('keeps narration as a note and the last non-empty text as the answer', () => {
     const parts = [reasoning('a'), text('Looking it up.'), search(['x']), text(''), text('Done.')]
-    expect(toMotetParts(message(parts), { streaming: false })).toEqual([
+    expect(toMotetParts(message(parts))).toEqual([
       {
         type: 'process',
         status: 'done',
@@ -168,7 +167,7 @@ describe('toMotetParts', () => {
   })
 
   it('folds steps that arrive after the answer into the same block', () => {
-    expect(toMotetParts(message([text('Looking it up.'), search(['x'])]), { streaming: false })).toEqual([
+    expect(toMotetParts(message([text('Looking it up.'), search(['x'])]))).toEqual([
       {
         type: 'process',
         status: 'done',
@@ -181,7 +180,7 @@ describe('toMotetParts', () => {
 
   it('keeps a turn stopped before it answered as a block with no answer and no blank rows', () => {
     const parts = [reasoning('', 'streaming', 'r0'), text('   '), reasoning('Real thought'), text('')]
-    expect(toMotetParts(message(parts), { streaming: false })).toEqual([
+    expect(toMotetParts(message(parts))).toEqual([
       {
         type: 'process',
         status: 'done',
@@ -279,21 +278,5 @@ describe('resolveModel', () => {
   it('falls back to the first model for anything else', () => {
     expect(resolveModel('anything-else')).toBe(MODELS[0].id)
     expect(resolveModel(undefined)).toBe(MODELS[0].id)
-  })
-})
-
-describe('readModelName', () => {
-  it('names the model that answered this message', () => {
-    expect(readModelName({ modelId: 'deepseek-flash' })).toBe('DeepSeek Flash')
-    expect(readModelName({ modelId: 'deepseek-v4-pro', durationSeconds: 2 })).toBe('DeepSeek V4 Pro')
-    expect(readModelName({ modelId: 'gemini-3.8-flash' })).toBe('Gemini 3.8 Flash')
-  })
-
-  it('shows nothing when the message has no recorded model', () => {
-    expect(readModelName(undefined)).toBeUndefined()
-    expect(readModelName({})).toBeUndefined()
-    expect(readModelName({ modelId: 'retired-model' })).toBeUndefined()
-    expect(readModelName({ modelId: 42 })).toBeUndefined()
-    expect(readModelName(null)).toBeUndefined()
   })
 })

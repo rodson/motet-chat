@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { MODELS } from './models'
 import {
   availableModelIds,
-  configuredProviders,
   providerConfig,
   providerOptionsFor,
   resolveLanguageModel,
@@ -23,14 +22,12 @@ const urls = {
   GOOGLE_BASE_URL: 'https://proxy.test/google',
 } as Record<string, string>
 
-describe('configuredProviders', () => {
-  it('counts only non-empty keys, once per provider', () => {
-    expect([...configuredProviders({ ...keys, OPENAI_API_KEY: '' })]).toEqual([
-      'deepseek', 'moonshotai', 'alibaba', 'anthropic', 'google',
-    ])
-    expect(configuredProviders({ DEEPSEEK_API_KEY: 'sk' }).size).toBe(1)
-    expect(configuredProviders({}).size).toBe(0)
-    expect(configuredProviders({ OPENAI_API_KEY: '  ' }).size).toBe(1)
+describe('availableModelIds', () => {
+  it('counts only non-empty keys, enabling every model of a provider', () => {
+    expect(availableModelIds({ ...keys, OPENAI_API_KEY: '' })).toEqual(MODELS.map((model) => model.id).filter((id) => id !== 'gpt-5.6'))
+    expect(availableModelIds({ DEEPSEEK_API_KEY: 'sk' })).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
+    expect(availableModelIds({})).toEqual([])
+    expect(availableModelIds({ OPENAI_API_KEY: '  ' })).toEqual(['gpt-5.6'])
   })
 
   it('lists available model ids in registry order', () => {

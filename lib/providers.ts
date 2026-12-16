@@ -33,20 +33,9 @@ function nonEmpty(value: string | undefined): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-function configuredKeys(env: Record<string, string | undefined>): Set<KeyEnv> {
-  const keys = new Set<KeyEnv>()
-  for (const model of MODELS) if (nonEmpty(env[model.keyEnv])) keys.add(model.keyEnv)
-  return keys
-}
-
-export function configuredProviders(env: Record<string, string | undefined> = process.env): Set<Provider> {
-  const keys = configuredKeys(env)
-  return new Set(MODELS.filter((model) => keys.has(model.keyEnv)).map((model) => model.provider))
-}
-
+/** Each provider has one key, so a configured key enables all of its models. */
 export function availableModelIds(env: Record<string, string | undefined> = process.env): string[] {
-  const providers = configuredProviders(env)
-  return MODELS.filter((model) => providers.has(model.provider)).map((model) => model.id)
+  return MODELS.filter((model) => nonEmpty(env[model.keyEnv])).map((model) => model.id)
 }
 
 /** Pure config resolution: no SDK objects, no network, fully testable. */

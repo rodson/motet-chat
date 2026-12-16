@@ -35,6 +35,9 @@ importers:
       ai:
         specifier: ^7.1.4
         version: 7.1.4(zod@4.6.7)
+      lucide-react:
+        specifier: ^1.90.0
+        version: 1.90.0(@types/react@19.3.3)(react@19.3.1)
       motet-ui:
         specifier: link:../motet-ui/packages/motet-ui
         version: link:../motet-ui/packages/motet-ui
@@ -81,9 +84,6 @@ importers:
       jsdom:
         specifier: ^31.2.0
         version: 31.2.0
-      lucide-react:
-        specifier: ^1.90.0
-        version: 1.90.0(@types/react@19.3.3)(react@19.3.1)
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5

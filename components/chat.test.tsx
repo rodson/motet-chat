@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatSummary } from '@/lib/history'
@@ -63,6 +63,20 @@ describe('Chat delete confirmation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('opens the mobile history drawer as a library dialog and closes on Escape', async () => {
+    const user = userEvent.setup()
+    render(<Chat />)
+    await screen.findByText('First topic')
+
+    await user.click(screen.getByRole('button', { name: 'Toggle history' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Conversation history' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(within(dialog).getByRole('button', { name: 'Delete First topic' })).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Conversation history' })).toBeNull())
+  })
+
   it('shows only the two mode chips the library offers', () => {
     render(<Chat />)
 
@@ -106,6 +120,21 @@ describe('Chat delete confirmation', () => {
     expect(screen.queryByRole('button', { name: /DeepSeek Flash/ })).toBeNull()
   })
 
+  it('disables sending until a configured model is available', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return response({ available: [], webSearch: false })
+      return response(url === '/api/chats' ? history : {})
+    })
+    const user = userEvent.setup()
+    render(<Chat />)
+    await screen.findByRole('button', { name: 'No models configured' })
+
+    await user.type(screen.getByRole('textbox'), 'hello')
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    await user.keyboard('{Enter}')
+    expect(sendMessageMock).not.toHaveBeenCalled()
+  })
+
   it('disables Search through disabledModes', async () => {
     const user = userEvent.setup()
     render(<Chat />)
@@ -122,7 +151,7 @@ describe('Chat delete confirmation', () => {
   })
 
   it('keeps Search on when switching to another model', async () => {
-    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/models') return response({ available: ['deepseek-flash', 'kimi-k3'], webSearch: true })
       return response(url === '/api/chats' ? history : {})
     })

@@ -1,6 +1,5 @@
 import type { ChatStatus } from 'ai'
 import type { ComposerModes } from 'motet-ui'
-import { modelById } from './models'
 
 /** Refresh the sidebar exactly when a response settles (finished, stopped, or failed). */
 export function shouldRefreshHistory(previous: ChatStatus, next: ChatStatus): boolean {
@@ -18,11 +17,6 @@ export function canDeleteChat(id: string, activeId: string | null, busy: boolean
 /** Re-fetching the active chat mid-stream would overwrite the stopped turn. */
 export function shouldRestoreChat(id: string, activeId: string | null): boolean {
   return id !== activeId
-}
-
-/** The chat a delete-confirmation dialog may target, or null when it cannot be deleted. */
-export function deleteTargetFor(id: string, activeId: string | null, busy: boolean): string | null {
-  return canDeleteChat(id, activeId, busy) ? id : null
 }
 
 /** `null` availability means loading or a failed request: nothing is selectable. */

@@ -36,9 +36,3 @@ export function modelById(id: string): ModelDefinition | undefined {
 export function resolveModel(id: unknown): string {
   return modelById(typeof id === 'string' ? id : '')?.id ?? MODELS[0].id
 }
-
-/** The name of the model recorded on this message; older messages have none. */
-export function readModelName(metadata: unknown): string | undefined {
-  const id = (metadata as { modelId?: unknown } | null | undefined)?.modelId
-  return modelById(typeof id === 'string' ? id : '')?.name
-}

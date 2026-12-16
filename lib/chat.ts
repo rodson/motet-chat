@@ -1,7 +1,8 @@
-import { getToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from 'ai'
-import type { ChatMessagePart, CitationSource, ProcessStep } from 'motet-ui'
+import { getToolName, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from 'ai'
+import type { CitationSource, ProcessStep } from 'motet-ui'
+import { toMotetParts as fromUIMessage, type MotetPartRules, type ToolPartMapping } from 'motet-ui/ai-sdk'
 
-export { MODELS, resolveModel, readModelName } from './models'
+export { MODELS, resolveModel } from './models'
 
 /** What a step row says it did. */
 const LABELS = { thinking: 'Thought', search: 'Searched the web', open: 'Opened a page' } as const
@@ -36,16 +37,6 @@ function readDuration(metadata: unknown): number | null {
 function cleanUrl(url: string): string {
   const hash = url.indexOf('#')
   return hash !== -1 && url.startsWith('ws_call_id=', hash + 1) ? url.slice(0, hash) : url
-}
-
-/** Model output can carry arbitrary URLs; only web URLs become citations. */
-function isWebUrl(url: string): boolean {
-  try {
-    const { protocol } = new URL(url)
-    return protocol === 'http:' || protocol === 'https:'
-  } catch {
-    return false
-  }
 }
 
 /** One row for a reasoning part, or nothing while it has no text. */
@@ -111,96 +102,40 @@ function toolSteps(part: ToolUIPart | DynamicToolUIPart): ProcessStep[] {
   return [{ id: part.toolCallId, kind: 'tool', label: `Ran ${getToolName(part)}`, detail, status }]
 }
 
-/**
- * Turns one AI SDK UI message into the parts ChatMessage renders. An assistant
- * turn that thought or called tools becomes one `process` part, first, followed
- * by the answer; anything else is plain text.
- */
-export function toMotetParts(message: UIMessage, { streaming }: { streaming: boolean }): ChatMessagePart[] {
-  const parts: ChatMessagePart[] = []
-
-  if (message.role === 'user') {
-    for (const part of message.parts) {
-      if (part.type === 'text') parts.push({ type: 'text', text: part.text })
-    }
-    return parts
-  }
-
-  // The answer is the last thing the model wrote; everything before it is process.
-  const answerIndex = message.parts.reduce(
-    (last, part, index) => (part.type === 'text' && part.text.trim() !== '' ? index : last),
-    -1,
-  )
-  const steps: ProcessStep[] = []
+/** Tavily results become citations; the adapter validates, cleans and dedups them. */
+function toolSources(part: ToolUIPart | DynamicToolUIPart): CitationSource[] {
+  if (part.state !== 'output-available') return []
+  const results = (part.output as { results?: unknown } | undefined)?.results
+  if (!Array.isArray(results)) return []
   const sources: CitationSource[] = []
-  const seen = new Set<string>()
-  const addSource = (id: string, title: string, rawUrl: string, favicon?: string) => {
-    const url = cleanUrl(rawUrl)
-    if (!isWebUrl(url) || seen.has(url)) return
-    seen.add(url)
+  for (const item of results) {
+    if (typeof item !== 'object' || item === null) continue
+    const result = item as { title?: unknown; url?: unknown; favicon?: unknown }
+    if (typeof result.url !== 'string') continue
     sources.push({
-      id: id || url,
-      title: title || url,
-      url,
-      ...(favicon && isWebUrl(favicon) ? { favicon } : {}),
+      id: '',
+      title: typeof result.title === 'string' ? result.title : result.url,
+      url: result.url,
+      ...(typeof result.favicon === 'string' ? { favicon: result.favicon } : {}),
     })
   }
+  return sources
+}
 
-  message.parts.forEach((part, index) => {
-    // Tool parts are checked first: their type is `tool-<name>` or `dynamic-tool`.
-    if (isToolUIPart(part)) {
-      steps.push(...toolSteps(part))
-      if (part.state === 'output-available') {
-        const results = (part.output as { results?: unknown } | undefined)?.results
-        if (Array.isArray(results)) {
-          for (const item of results) {
-            if (typeof item !== 'object' || item === null) continue
-            const result = item as { title?: unknown; url?: unknown; favicon?: unknown }
-            if (typeof result.url !== 'string') continue
-            addSource(
-              '',
-              typeof result.title === 'string' ? result.title : result.url,
-              result.url,
-              typeof result.favicon === 'string' ? result.favicon : undefined,
-            )
-          }
-        }
-      }
-      return
-    }
-    if (part.type === 'source-url') {
-      addSource(part.sourceId ?? '', part.title ?? '', part.url)
-      return
-    }
-    switch (part.type) {
-      case 'reasoning': {
-        const step = thinkingStep(part, index)
-        if (step) steps.push(step)
-        break
-      }
-      case 'text':
-        if (part.text.trim() !== '' && index !== answerIndex) {
-          steps.push({ id: `note-${index}`, kind: 'note', label: part.text })
-        }
-        break
-    }
-  })
+/**
+ * This app's content policy for the library's `motet-ui/ai-sdk` adapter: how a
+ * step reads, which text answers the turn, and where citations come from.
+ * The adapter owns assembly, URL validation, dedup and the process part.
+ */
+const chatPartRules: MotetPartRules = {
+  reasoning: thinkingStep,
+  tool: (part): ToolPartMapping => ({ steps: toolSteps(part), sources: toolSources(part) }),
+  answer: (texts) => texts.reduce((last, text, index) => (text.trim() !== '' ? index : last), -1),
+  url: cleanUrl,
+  duration: readDuration,
+}
 
-  const answer = message.parts[answerIndex]
-  if (steps.some((step) => step.kind !== 'note')) {
-    parts.push({
-      type: 'process',
-      status: streaming ? 'running' : 'done',
-      durationSeconds: readDuration(message.metadata),
-      steps,
-    })
-    if (answer?.type === 'text') parts.push({ type: 'text', text: answer.text })
-  } else {
-    for (const part of message.parts) {
-      if (part.type === 'text' && part.text.trim() !== '') parts.push({ type: 'text', text: part.text })
-    }
-  }
-
-  if (sources.length > 0) parts.push({ type: 'sources', sources })
-  return parts
+/** Turns one AI SDK UI message into the parts ChatMessage renders. */
+export function toMotetParts(message: UIMessage) {
+  return fromUIMessage(message, { rules: chatPartRules })
 }

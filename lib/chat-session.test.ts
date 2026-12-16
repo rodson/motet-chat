@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canDeleteChat, clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from './chat-session'
+import { canDeleteChat, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from './chat-session'
 
 describe('shouldRefreshHistory', () => {
   it('refreshes when a response settles, including an error', () => {
@@ -35,14 +35,6 @@ describe('shouldRestoreChat', () => {
   })
 })
 
-describe('deleteTargetFor', () => {
-  it('opens the delete dialog only for a deletable conversation', () => {
-    expect(deleteTargetFor('c2', 'c1', false)).toBe('c2')
-    expect(deleteTargetFor('c1', 'c1', true)).toBeNull()
-    expect(deleteTargetFor('c1', 'c1', false)).toBe('c1')
-  })
-})
-
 describe('model gating', () => {
   it('enables only configured models, failing closed while availability loads', () => {
     expect(isModelEnabled('kimi-k3', ['kimi-k3'])).toBe(true)
@@ -59,7 +51,7 @@ describe('model gating', () => {
     expect(selectModel('x', [])).toBe('')
   })
 
-  it('turns web search off when DeepSeek is not configured', () => {
+  it('turns web search off without the Tavily key', () => {
     expect(clampWebMode({ think: true, web: true }, false)).toEqual({ think: true, web: false })
     expect(clampWebMode({ think: false, web: true }, true)).toEqual({ think: false, web: true })
   })

@@ -5,16 +5,17 @@ import {
   ChatMessage,
   MotetProvider,
   PromptComposer,
+  SlideOverDrawer,
   useStickyScroll,
   type ComposerModes,
 } from 'motet-ui'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
 import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
-import { clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
+import { canDeleteChat, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
@@ -39,21 +40,11 @@ export function Chat() {
   // null means a new-conversation draft: the id appears on the first send.
   const chatIdRef = useRef<string | null>(null)
   const prevStatus = useRef(status)
-  const { ref: thread, follow } = useStickyScroll<HTMLDivElement>()
+  const { ref: thread, follow } = useStickyScroll<HTMLDivElement>({ deps: [messages, status, error] })
 
   useEffect(() => {
     setTheme(parseTheme(localStorage.getItem(STORAGE_KEY)))
   }, [])
-
-  // The mobile drawer overlays the chat; Escape and its backdrop close it.
-  useEffect(() => {
-    if (!sidebarOpen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSidebarOpen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [sidebarOpen])
 
   const changeTheme = (next: MotetTheme) => {
     localStorage.setItem(STORAGE_KEY, next)
@@ -110,12 +101,8 @@ export function Chat() {
   }, [status, refreshChats])
 
   const busy = status === 'submitted' || status === 'streaming'
+  const canSubmit = isModelEnabled(model, availability?.available ?? null)
   const lastId = messages.at(-1)?.id
-
-  // Only the thread scrolls, never the page; the reader scrolling up pauses following.
-  useLayoutEffect(() => {
-    follow()
-  }, [messages, status, error, follow])
 
   const newChat = () => {
     stop()
@@ -153,12 +140,11 @@ export function Chat() {
 
   const askDelete = (id: string) => {
     // Deleting a streaming chat lets its onEnd write the row straight back.
-    const target = deleteTargetFor(id, activeId, busy)
-    if (!target) {
+    if (!canDeleteChat(id, activeId, busy)) {
       setHistoryError('Wait for the reply to finish before deleting this conversation.')
       return
     }
-    setDeleteTarget(target)
+    setDeleteTarget(id)
   }
 
   const confirmDelete = async () => {
@@ -180,8 +166,7 @@ export function Chat() {
 
   const send = () => {
     const text = input.trim()
-    if (!text || busy) return
-    if (!model || !isModelEnabled(model, availability?.available ?? null)) return
+    if (!text || busy || !canSubmit) return
     const chatId = chatIdRef.current ?? crypto.randomUUID()
     chatIdRef.current = chatId
     setActiveId(chatId)
@@ -191,6 +176,19 @@ export function Chat() {
   }
 
   const searchAllowed = availability?.webSearch ?? false
+  const sidebar = (
+    <ChatHistory
+      chats={chats}
+      activeId={activeId}
+      loading={historyLoading}
+      error={historyError}
+      theme={theme}
+      onNew={newChat}
+      onSelect={(id) => void selectChat(id)}
+      onDelete={askDelete}
+      onToggleTheme={() => changeTheme(nextTheme(theme))}
+    />
+  )
 
   return (
     <MotetProvider theme={theme} className="flex h-dvh flex-col bg-[var(--mt-bg-canvas)]">
@@ -201,28 +199,18 @@ export function Chat() {
         onConfirm={() => void confirmDelete()}
       />
       <div className="flex min-h-0 flex-1">
-        {sidebarOpen && (
-          <button
-            type="button"
-            aria-label="Close history"
-            data-sidebar-backdrop
-            onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 z-40 cursor-pointer border-0 bg-[var(--mt-bg-canvas)]/70 md:hidden"
-          />
-        )}
-        <div className={`${sidebarOpen ? 'fixed inset-y-0 left-0 z-50' : 'hidden'} md:static md:block`}>
-          <ChatHistory
-            chats={chats}
-            activeId={activeId}
-            loading={historyLoading}
-            error={historyError}
-            theme={theme}
-            onNew={newChat}
-            onSelect={(id) => void selectChat(id)}
-            onDelete={askDelete}
-            onToggleTheme={() => changeTheme(nextTheme(theme))}
-          />
-        </div>
+        <div className="hidden md:block">{sidebar}</div>
+        <SlideOverDrawer
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          title="Conversation history"
+          side="left"
+          hideHeader
+          backdropClassName="md:hidden bg-[var(--mt-bg-canvas)]/70 backdrop-blur-none"
+          className="md:hidden w-60 max-w-none border-r-0"
+        >
+          {sidebar}
+        </SlideOverDrawer>
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center justify-between gap-3 border-b border-[var(--mt-border-subtle)] px-4 py-2.5">
@@ -252,7 +240,7 @@ export function Chat() {
                   <ChatMessage
                     id={message.id}
                     role={message.role === 'user' ? 'user' : 'assistant'}
-                    parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
+                    parts={toMotetParts(message)}
                     streaming={busy && message.role === 'assistant' && message.id === lastId}
                     processLabels={{ formatDone: formatDoneLabel }}
                   />
@@ -260,7 +248,7 @@ export function Chat() {
               ))}
               {(modelsError || availability?.available.length === 0) && (
                 <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
-                  {modelsError ?? '没有配置模型 API key。在 .env.local 中配置任一个 key 并重启服务。'}
+                  {modelsError ?? 'No model API key is configured. Add one to .env.local and restart the server.'}
                 </p>
               )}
               {error && (
@@ -278,6 +266,7 @@ export function Chat() {
               onSubmit={send}
               onStop={() => stop()}
               isStreaming={busy}
+              canSubmit={canSubmit}
               modes={modes}
               onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
               disabledModes={{ web: !searchAllowed }}

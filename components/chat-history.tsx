@@ -1,7 +1,7 @@
 'use client'
 
+import { MessageSquare, Moon, Plus, Sun, Trash2 } from 'lucide-react'
 import { MotetChatMark } from './motet-chat-mark'
-import type { ReactNode } from 'react'
 import { groupChatsByDate, type ChatSummary } from '../lib/history'
 import type { MotetTheme } from '../lib/theme'
 
@@ -41,7 +41,7 @@ export function ChatHistory({
         onClick={onNew}
         className={`flex w-full items-center gap-2 rounded-full border border-[var(--mt-border-default)] bg-[var(--mt-bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--mt-text-primary)] transition-colors hover:bg-[var(--mt-bg-hover)] ${CONTROL_STYLES}`}
       >
-        <PlusIcon />
+        <Plus size={16} aria-hidden="true" />
         New chat
       </button>
 
@@ -78,7 +78,7 @@ export function ChatHistory({
                         aria-current={active ? 'true' : undefined}
                         className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left group-hover:pr-9 group-has-[:focus-visible]:pr-9 [@media(hover:none)]:pr-9 ${CONTROL_STYLES}`}
                       >
-                        <BubbleIcon className="shrink-0 text-[var(--mt-text-tertiary)]" />
+                        <MessageSquare size={16} aria-hidden="true" className="shrink-0 text-[var(--mt-text-tertiary)]" />
                         <span
                           className={`truncate text-sm ${
                             active
@@ -95,7 +95,7 @@ export function ChatHistory({
                         onClick={() => onDelete(chat.id)}
                         className={`absolute right-1 flex shrink-0 items-center justify-center rounded-md p-1.5 text-[var(--mt-text-tertiary)] opacity-0 transition-opacity hover:text-[var(--mt-status-danger)] group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100 ${CONTROL_STYLES}`}
                       >
-                        <TrashIcon />
+                        <Trash2 size={16} aria-hidden="true" />
                       </button>
                     </li>
                   )
@@ -121,70 +121,9 @@ export function ChatHistory({
           onClick={onToggleTheme}
           className={`shrink-0 rounded-md p-1.5 text-[var(--mt-text-tertiary)] transition-colors hover:bg-[var(--mt-bg-hover)] hover:text-[var(--mt-text-primary)] ${CONTROL_STYLES}`}
         >
-          {theme === 'obsidian' ? <SunIcon /> : <MoonIcon />}
+          {theme === 'obsidian' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
         </button>
       </div>
     </aside>
-  )
-}
-
-function Icon({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <svg
-      width={16}
-      height={16}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-      className={className}
-    >
-      {children}
-    </svg>
-  )
-}
-
-function PlusIcon() {
-  return (
-    <Icon>
-      <path d="M12 5v14M5 12h14" />
-    </Icon>
-  )
-}
-
-function BubbleIcon({ className }: { className?: string }) {
-  return (
-    <Icon className={className}>
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-    </Icon>
-  )
-}
-
-function TrashIcon() {
-  return (
-    <Icon>
-      <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    </Icon>
-  )
-}
-
-function SunIcon() {
-  return (
-    <Icon>
-      <circle cx={12} cy={12} r={4} />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-    </Icon>
-  )
-}
-
-function MoonIcon() {
-  return (
-    <Icon>
-      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-    </Icon>
   )
 }

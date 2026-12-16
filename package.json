@@ -21,6 +21,7 @@
     "@ai-sdk/openai": "^4.0.133",
     "@ai-sdk/react": "^4.0.199",
     "ai": "^7.1.4",
+    "lucide-react": "^1.90.0",
     "motet-ui": "^0.2.0",
     "next": "16.5.1",
     "react": "^19.3.1",
@@ -38,7 +39,6 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.2.0",
-    "lucide-react": "^1.90.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
