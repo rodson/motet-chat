@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatSummary } from '@/lib/history'
+import { MAX_FILE_BYTES } from '@/lib/attachments'
 import { Chat } from './chat'
 
 const { fetchMock, sendMessageMock } = vi.hoisted(() => ({ fetchMock: vi.fn(), sendMessageMock: vi.fn() }))
@@ -186,5 +187,189 @@ describe('Chat delete confirmation', () => {
 
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(deleteCalls()).toHaveLength(0)
+  })
+})
+
+describe('Chat attachments', () => {
+  const notes = () => new File(['hello'], 'notes.txt', { type: 'text/plain' })
+  const fileInput = (container: HTMLElement) => container.querySelector('input[type="file"]') as HTMLInputElement
+
+  it('sends selected files with the message', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(fileInput(container), notes())
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove notes.txt' })).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox'), 'summarize{Enter}')
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      {
+        text: 'summarize',
+        files: [{
+          type: 'file',
+          mediaType: 'text/plain',
+          filename: 'notes.txt',
+          url: expect.stringMatching(/^data:/),
+        }],
+      },
+      expect.objectContaining({ body: expect.objectContaining({ model: 'deepseek-flash' }) }),
+    )
+    await waitFor(() => expect(screen.queryByText('notes.txt')).toBeNull())
+  })
+
+  it('removes a pending attachment', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(fileInput(container), notes())
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Remove notes.txt' }))
+    expect(screen.queryByText('notes.txt')).toBeNull()
+
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}')
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      { text: 'hello' },
+      expect.objectContaining({ body: expect.objectContaining({ model: 'deepseek-flash' }) }),
+    )
+  })
+
+  it('refuses an oversized attachment', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    const big = notes()
+    Object.defineProperty(big, 'size', { value: MAX_FILE_BYTES + 1 })
+    await user.upload(fileInput(container), big)
+
+    await screen.findByRole('alert')
+    expect(screen.getByRole('alert')).toHaveTextContent('Each file must be 10 MB or smaller.')
+    expect(screen.queryByText('notes.txt')).toBeNull()
+
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}')
+    expect(sendMessageMock.mock.calls[0]?.[0]).not.toHaveProperty('files')
+  })
+
+  it('clears attachments on a new chat', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(fileInput(container), notes())
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(screen.queryByText('notes.txt')).toBeNull()
+  })
+
+  it('clears attachments when restoring a chat', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByText('First topic')
+
+    await user.upload(fileInput(container), notes())
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'First topic' }))
+    await waitFor(() => expect(screen.queryByText('notes.txt')).toBeNull())
+  })
+
+  it('keeps both batches when two selections overlap', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    const realRead = FileReader.prototype.readAsDataURL
+    let releaseFirst!: () => void
+    let reads = 0
+    const spy = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader, blob: Blob) {
+      reads += 1
+      if (reads === 1) {
+        releaseFirst = () => realRead.call(this, blob)
+        return
+      }
+      realRead.call(this, blob)
+    })
+
+    try {
+      await user.upload(fileInput(container), new File(['one'], 'one.txt', { type: 'text/plain' }))
+      await user.upload(fileInput(container), new File(['two'], 'two.txt', { type: 'text/plain' }))
+
+      releaseFirst()
+
+      expect(await screen.findByText('one.txt')).toBeInTheDocument()
+      expect(await screen.findByText('two.txt')).toBeInTheDocument()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('enforces the file cap across overlapping selections', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    const realRead = FileReader.prototype.readAsDataURL
+    let releaseFirst!: () => void
+    let deferred = false
+    const spy = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader, blob: Blob) {
+      if (!deferred) {
+        deferred = true
+        releaseFirst = () => realRead.call(this, blob)
+        return
+      }
+      realRead.call(this, blob)
+    })
+    const batch = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => new File([prefix], `${prefix}${index + 1}.txt`, { type: 'text/plain' }))
+
+    try {
+      await user.upload(fileInput(container), batch('a', 4))
+      await user.upload(fileInput(container), batch('b', 2))
+
+      releaseFirst()
+
+      expect(await screen.findByText('a1.txt')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('You can attach up to 5 files.'))
+      expect(screen.queryByText('b1.txt')).toBeNull()
+      expect(screen.queryByText('b2.txt')).toBeNull()
+      expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(4)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('clears an attachment error when removing a file', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    const five = Array.from({ length: 5 }, (_, index) => new File(['x'], `${index + 1}.txt`, { type: 'text/plain' }))
+    await user.upload(fileInput(container), five)
+    expect(await screen.findAllByRole('button', { name: /^Remove / })).toHaveLength(5)
+
+    await user.upload(fileInput(container), new File(['x'], '6.txt', { type: 'text/plain' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('You can attach up to 5 files.'))
+
+    await user.click(screen.getByRole('button', { name: 'Remove 1.txt' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not send a files-only message', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(fileInput(container), notes())
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+
+    await user.click(screen.getByRole('textbox'))
+    await user.keyboard('{Enter}')
+    expect(sendMessageMock).not.toHaveBeenCalled()
   })
 })

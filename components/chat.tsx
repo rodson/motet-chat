@@ -15,6 +15,7 @@ import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
 import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
+import { ACCEPT, addAttachments, type PendingAttachment } from '@/lib/attachments'
 import { canDeleteChat, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
@@ -22,6 +23,8 @@ import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme
 export function Chat() {
   const { messages, sendMessage, setMessages, status, stop, clearError, error } = useChat()
   const [input, setInput] = useState('')
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [model, setModel] = useState('')
   // null means the availability request is still loading; on failure it becomes
   // an empty list so nothing is selectable.
@@ -39,6 +42,11 @@ export function Chat() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   // null means a new-conversation draft: the id appears on the first send.
   const chatIdRef = useRef<string | null>(null)
+  // FileReader is async, so keep the latest pending list in a ref and serialize
+  // attach commits: overlapping selections then see each other's results and
+  // the file cap is checked against the true count.
+  const attachmentsRef = useRef<PendingAttachment[]>([])
+  const attachQueue = useRef(Promise.resolve())
   const prevStatus = useRef(status)
   const { ref: thread, follow } = useStickyScroll<HTMLDivElement>({ deps: [messages, status, error] })
 
@@ -109,6 +117,9 @@ export function Chat() {
     setMessages([])
     chatIdRef.current = null
     setActiveId(null)
+    attachmentsRef.current = []
+    setAttachments([])
+    setAttachmentError(null)
     clearError()
     setSidebarOpen(false)
   }
@@ -128,6 +139,9 @@ export function Chat() {
       setMessages(chat.messages)
       chatIdRef.current = id
       setActiveId(id)
+      attachmentsRef.current = []
+      setAttachments([])
+      setAttachmentError(null)
       clearError()
       setHistoryError(null)
       follow(true)
@@ -164,15 +178,43 @@ export function Chat() {
     }
   }
 
+  const attach = (files: File[]) => {
+    const run = async () => {
+      try {
+        const next = await addAttachments(attachmentsRef.current, files)
+        attachmentsRef.current = next.attachments
+        setAttachments(next.attachments)
+        setAttachmentError(next.error)
+      } catch (cause) {
+        setAttachmentError(cause instanceof Error ? cause.message : 'Could not read the file.')
+      }
+    }
+    attachQueue.current = attachQueue.current.then(run)
+    return attachQueue.current
+  }
+
+  const removeAttachment = (id: string) => {
+    const next = attachmentsRef.current.filter((item) => item.id !== id)
+    attachmentsRef.current = next
+    setAttachments(next)
+    setAttachmentError(null)
+  }
+
   const send = () => {
     const text = input.trim()
     if (!text || busy || !canSubmit) return
     const chatId = chatIdRef.current ?? crypto.randomUUID()
     chatIdRef.current = chatId
     setActiveId(chatId)
-    void sendMessage({ text }, { body: { chatId, model, think: modes.think, web: modes.web } })
+    const message = attachments.length > 0
+      ? { text, files: attachments.map((item) => item.part) }
+      : { text }
+    void sendMessage(message, { body: { chatId, model, think: modes.think, web: modes.web } })
     follow(true)
     setInput('')
+    attachmentsRef.current = []
+    setAttachments([])
+    setAttachmentError(null)
   }
 
   const searchAllowed = availability?.webSearch ?? false
@@ -260,6 +302,9 @@ export function Chat() {
           </div>
 
           <div className="mx-auto w-full max-w-2xl px-4 pb-4">
+            {attachmentError && (
+              <p role="alert" className="text-sm text-[var(--mt-status-danger)]">{attachmentError}</p>
+            )}
             <PromptComposer
               value={input}
               onChange={setInput}
@@ -276,6 +321,15 @@ export function Chat() {
               }))}
               model={model}
               onModelChange={setModel}
+              attachments={attachments.map((item) => ({
+                id: item.id,
+                name: item.name,
+                size: item.size,
+                mediaType: item.mediaType,
+              }))}
+              onAttach={(files) => void attach(files)}
+              onRemoveAttachment={removeAttachment}
+              accept={ACCEPT}
               placeholder="Ask anything…"
               className="motet-chat-composer"
             />

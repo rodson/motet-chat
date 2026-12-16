@@ -37,6 +37,17 @@ describe('toMotetParts', () => {
     ])
   })
 
+  it('keeps a file part in a user turn through the host rules', () => {
+    const file = {
+      type: 'file',
+      mediaType: 'application/pdf',
+      filename: 'report.pdf',
+      url: 'data:application/pdf;base64,AAAA',
+    }
+    const user = { id: 'u2', role: 'user', parts: [file, text('summarize')] } as unknown as UIMessage
+    expect(toMotetParts(user)).toEqual([file, { type: 'text', text: 'summarize' }])
+  })
+
   it('leaves a turn without reasoning or tools as plain text', () => {
     expect(toMotetParts(message([text('one'), { type: 'step-start' }, text('two')]))).toEqual([
       { type: 'text', text: 'one' },
