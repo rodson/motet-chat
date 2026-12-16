@@ -28,9 +28,6 @@ export const MODELS: ModelDefinition[] = [
   { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google', keyEnv: 'GOOGLE_GENERATIVE_AI_API_KEY' },
 ]
 
-/** Web search is a DeepSeek Responses API tool, so it always uses this model. */
-export const WEB_MODEL_ID = 'deepseek-v4-pro'
-
 export function modelById(id: string): ModelDefinition | undefined {
   return MODELS.find((model) => model.id === id)
 }

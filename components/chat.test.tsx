@@ -72,30 +72,56 @@ describe('Chat delete confirmation', () => {
   })
 
   it('shows the gated model selector inside the composer, with no Enter hint', async () => {
-    const user = userEvent.setup()
     render(<Chat />)
 
+    const user = userEvent.setup()
     const trigger = await screen.findByRole('button', { name: /DeepSeek Flash/ })
     expect(document.querySelector('.motet-chat-composer')).toContainElement(trigger)
     expect(screen.queryByText('↵ Send')).toBeNull()
 
     await user.click(trigger)
-    const options = await screen.findAllByRole('option')
+    await screen.findByText('1 available')
+    const options = screen.getAllByRole('option')
     expect(options).toHaveLength(7)
     expect(options[0]).toHaveTextContent('DeepSeek Flash')
-    expect(options.slice(1).every((option) => option.hasAttribute('aria-disabled'))).toBe(true)
+    expect(options.slice(1).every((option) => option.getAttribute('aria-disabled') === 'true')).toBe(true)
   })
 
-  it('keeps Search off without a DeepSeek key, with the host chip disabled', async () => {
+  it('disables the selector while availability loads', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return new Promise<Response>(() => {})
+      return response(url === '/api/chats' ? history : {})
+    })
+    render(<Chat />)
+    expect(await screen.findByRole('button', { name: /DeepSeek Flash/ })).toBeDisabled()
+  })
+
+  it('tells the reader no model is configured', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return response({ available: [], webSearch: false })
+      return response(url === '/api/chats' ? history : {})
+    })
+    render(<Chat />)
+    expect(await screen.findByRole('button', { name: 'No models configured' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /DeepSeek Flash/ })).toBeNull()
+  })
+
+  it('disables Search through disabledModes', async () => {
     const user = userEvent.setup()
     render(<Chat />)
 
     const search = screen.getByRole('button', { name: 'Search' })
+    expect(search).toBeDisabled()
     await user.click(search)
     expect(search).toHaveAttribute('aria-pressed', 'false')
+
+    const think = screen.getByRole('button', { name: 'Think' })
+    expect(think).toHaveAttribute('aria-pressed', 'true')
+    await user.click(think)
+    expect(think).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('turns Search off when a non-DeepSeek model is selected', async () => {
+  it('keeps Search on when switching to another model', async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === '/api/models') return response({ available: ['deepseek-flash', 'kimi-k3'], webSearch: true })
       return response(url === '/api/chats' ? history : {})
@@ -109,14 +135,14 @@ describe('Chat delete confirmation', () => {
     expect(search).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(trigger)
-    await user.click(await screen.findByRole('option', { name: /Kimi K3/ }))
+    await user.click(screen.getByRole('option', { name: /Kimi K3/ }))
     expect(screen.getByRole('button', { name: /Kimi K3/ })).toBeInTheDocument()
-    expect(search).toHaveAttribute('aria-pressed', 'false')
+    expect(search).toHaveAttribute('aria-pressed', 'true')
 
     await user.type(screen.getByRole('textbox'), 'hello{Enter}')
     expect(sendMessageMock).toHaveBeenCalledWith(
       { text: 'hello' },
-      expect.objectContaining({ body: expect.objectContaining({ model: 'kimi-k3', web: false }) }),
+      expect.objectContaining({ body: expect.objectContaining({ model: 'kimi-k3', web: true }) }),
     )
   })
 

@@ -1,12 +1,9 @@
-import {
-  deepseek,
-  type DeepSeekLanguageModelResponsesOptions,
-} from '@ai-sdk/deepseek'
-import { convertToModelMessages, generateId, isToolUIPart, streamText, type UIMessage } from 'ai'
+import { convertToModelMessages, generateId, isToolUIPart, stepCountIs, streamText, type UIMessage } from 'ai'
 import { resolveModel } from '../../../lib/chat'
+import { createWebSearchTool } from '../../../lib/tavily'
 import { finalizeMessages, parseChatId } from '../../../lib/history'
 import { saveChat } from '../../../lib/history-store'
-import { modelById, WEB_MODEL_ID } from '../../../lib/models'
+import { modelById } from '../../../lib/models'
 import { availableModelIds, providerOptionsFor, resolveLanguageModel } from '../../../lib/providers'
 
 interface ChatRequest {
@@ -33,25 +30,29 @@ export async function POST(req: Request) {
   const chatId = parseChatId(chatIdRaw)
   if (!chatId) return Response.json({ error: 'Invalid chatId' }, { status: 400 })
 
-  // Web search is a provider-executed tool of the DeepSeek Responses API.
-  const modelId = web ? WEB_MODEL_ID : resolveModel(model)
-  const languageModel = web ? deepseek.responses(WEB_MODEL_ID) : resolveLanguageModel(modelId)
+  // The selected id is the only model id: web mode never substitutes another one.
+  const modelId = resolveModel(model)
+  const languageModel = resolveLanguageModel(modelId)
   if (!availableModelIds().includes(modelId) || !languageModel) {
     return Response.json(
       { error: `${modelById(modelId)?.keyEnv} is not set. Add it to .env.local and restart the dev server.` },
       { status: 400 },
     )
   }
-  // Other providers never declared that tool, so sending the saved tool parts
-  // to them leaves an unanswered function call in the history.
-  const history: UIMessage[] = modelById(modelId)?.provider === 'deepseek'
-    ? uiMessages
-    : uiMessages.map((message) => ({
-        ...message,
-        parts: message.parts.filter((part) => !(isToolUIPart(part) && part.providerExecuted)),
-      }))
-  const messages = await convertToModelMessages(history)
-  const thinking = { type: think === false ? 'disabled' : 'enabled' } as const
+  const tavilyKey = process.env.TAVILY_API_KEY
+  if (web && !tavilyKey) {
+    return Response.json(
+      { error: 'TAVILY_API_KEY is not set. Add it to .env.local and restart the dev server.' },
+      { status: 400 },
+    )
+  }
+  // Old DeepSeek turns saved provider-executed tool parts; no chat endpoint
+  // declared that tool, so drop them before sending the history to any model.
+  const history: UIMessage[] = uiMessages.map((message) => ({
+    ...message,
+    parts: message.parts.filter((part) => !(isToolUIPart(part) && part.providerExecuted)),
+  }))
+  const messages = await convertToModelMessages(history, { ignoreIncompleteToolCalls: true })
   // originalMessages enables persistence mode (the response gets a stable id),
   // and onEnd saves the updated list even when the client stopped the stream.
   const startedAt = Date.now()
@@ -74,10 +75,9 @@ export async function POST(req: Request) {
     model: languageModel,
     system: SYSTEM,
     messages,
-    tools: web ? { webSearch: deepseek.tools.webSearch() } : undefined,
-    providerOptions: web
-      ? { deepseek: { thinking } satisfies DeepSeekLanguageModelResponsesOptions }
-      : providerOptionsFor(modelId, think !== false),
+    tools: web && tavilyKey ? { webSearch: createWebSearchTool(tavilyKey) } : undefined,
+    stopWhen: web ? stepCountIs(5) : undefined,
+    providerOptions: providerOptionsFor(modelId, think !== false),
   })
   return result.toUIMessageStreamResponse(streamOptions(uiMessages))
 }

@@ -23,6 +23,11 @@ const stepsOf = (parts: unknown[], streaming = false) => {
   return block?.type === 'process' ? block.steps : undefined
 }
 
+const tavily = (queries: string[] = ['nba']) => ({
+  type: 'tool-webSearch', toolCallId: 'c9', state: 'output-available', input: { query: queries[0] },
+  output: { action: { type: 'search', queries }, results: [] },
+})
+
 describe('toMotetParts', () => {
   it('keeps a user message as its text parts', () => {
     const user = { id: 'u1', role: 'user', parts: [text('one'), text('two')] } as unknown as UIMessage
@@ -39,7 +44,7 @@ describe('toMotetParts', () => {
     ])
   })
 
-  it('puts one process part first, then the answer; the library has no sources part', () => {
+  it('puts one process part first, then the answer, then the sources part', () => {
     const parts = [
       { type: 'step-start' },
       reasoning('Let me look'),
@@ -60,12 +65,72 @@ describe('toMotetParts', () => {
         ],
       },
       { type: 'text', text: 'Thirteen games.' },
+      { type: 'sources', sources: [{ id: 's1', title: 'A', url: 'https://example.com/a' }] },
     ])
   })
 
-  it('ignores source-url parts the library can no longer render', () => {
+  it('maps source-url parts to a sources part', () => {
     const parts = [text('Answer.'), { type: 'source-url', sourceId: 's1', url: 'https://example.com/a', title: 'A' }]
-    expect(toMotetParts(message(parts), { streaming: false })).toEqual([{ type: 'text', text: 'Answer.' }])
+    expect(toMotetParts(message(parts), { streaming: false })).toEqual([
+      { type: 'text', text: 'Answer.' },
+      { type: 'sources', sources: [{ id: 's1', title: 'A', url: 'https://example.com/a' }] },
+    ])
+  })
+
+  it('collects Tavily tool results into a sources part', () => {
+    const parts = [
+      text('Answer.'),
+      {
+        type: 'tool-webSearch', toolCallId: 'c1', state: 'output-available', input: {},
+        output: {
+          action: { type: 'search', queries: ['nba'] },
+          results: [{ title: 'Scores', url: 'https://espn.test/nba', favicon: 'https://cdn.test/fav.png' }],
+        },
+      },
+    ]
+    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toEqual({
+      type: 'sources',
+      sources: [{ id: 'https://espn.test/nba', title: 'Scores', url: 'https://espn.test/nba', favicon: 'https://cdn.test/fav.png' }],
+    })
+  })
+
+  it('deduplicates urls across tool results and source-url', () => {
+    const parts = [
+      text('Answer.'),
+      { type: 'source-url', sourceId: 's1', url: 'https://x.test/p', title: 'From source' },
+      {
+        type: 'tool-webSearch', toolCallId: 'c1', state: 'output-available', input: {},
+        output: { action: { type: 'search', queries: ['x'] }, results: [{ title: 'From tool', url: 'https://x.test/p' }] },
+      },
+    ]
+    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toMatchObject({
+      type: 'sources', sources: [{ id: 's1', title: 'From source', url: 'https://x.test/p' }],
+    })
+  })
+
+  it('strips the ws_call_id fragment from tool result urls', () => {
+    const parts = [{
+      type: 'tool-webSearch', toolCallId: 'c1', state: 'output-available', input: {},
+      output: { action: { type: 'search', queries: ['x'] }, results: [{ title: 'Page', url: 'https://x.test/p#ws_call_id=call_1' }] },
+    }]
+    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toEqual({
+      type: 'sources', sources: [{ id: 'https://x.test/p', title: 'Page', url: 'https://x.test/p' }],
+    })
+  })
+
+  it('skips unsafe urls in sources', () => {
+    const parts = [
+      text('Answer.'),
+      { type: 'source-url', sourceId: 'a', url: 'javascript:alert(1)' },
+      { type: 'source-url', sourceId: 'b', url: '/relative' },
+      {
+        type: 'tool-webSearch', toolCallId: 'c1', state: 'output-available', input: {},
+        output: { action: { type: 'search', queries: ['x'] }, results: [{ title: 'Safe', url: 'https://x.test/p', favicon: 'javascript:alert(1)' }] },
+      },
+    ]
+    expect(toMotetParts(message(parts), { streaming: false }).at(-1)).toEqual({
+      type: 'sources', sources: [{ id: 'https://x.test/p', title: 'Safe', url: 'https://x.test/p' }],
+    })
   })
 
   it('marks the block running while the turn streams, whatever the steps say', () => {
@@ -194,6 +259,14 @@ describe('formatDoneLabel', () => {
     expect(formatDoneLabel({ durationSeconds: null, stepCount: 4 })).toBe('Done · 4 steps')
     expect(formatDoneLabel({ durationSeconds: -1, stepCount: 1 })).toBe('Done · 1 steps')
     expect(formatDoneLabel({ durationSeconds: Number.NaN, stepCount: 1 })).toBe('Done · 1 steps')
+  })
+})
+
+describe('Tavily tool parts', () => {
+  it('shows a search step for a Tavily tool result', () => {
+    expect(stepsOf([tavily(), text('Answer.')])).toEqual([
+      { id: 'c9-q0', kind: 'search', label: 'Searched the web: nba' },
+    ])
   })
 })
 

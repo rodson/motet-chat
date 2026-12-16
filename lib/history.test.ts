@@ -145,6 +145,28 @@ describe('finalizeMessages', () => {
     ])
     expect(messages[0].parts[0]).toHaveProperty('state', 'streaming')
   })
+
+  it('drops an unfinished tool call when a web turn is stopped', () => {
+    const messages: UIMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: 'Let me search', state: 'streaming' },
+          {
+            type: 'tool-webSearch', toolCallId: 'c1', state: 'input-available',
+            input: { query: 'nba' }, output: undefined,
+          } as never,
+          { type: 'text', text: 'partial', state: 'streaming' },
+        ],
+      },
+    ]
+
+    expect(finalizeMessages(messages)[0].parts).toEqual([
+      { type: 'reasoning', text: 'Let me search', state: 'done' },
+      { type: 'text', text: 'partial', state: 'done' },
+    ])
+  })
 })
 
 describe('groupChatsByDate', () => {

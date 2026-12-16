@@ -36,12 +36,7 @@ export function selectModel(current: string, available: string[] | null): string
   return isModelEnabled(current, available) ? current : (available[0] ?? '')
 }
 
-/** Web search belongs to the DeepSeek Responses API, so only its models can use it. */
-export function webSearchAllowed(modelId: string, deepSeekConfigured: boolean): boolean {
-  return deepSeekConfigured && modelById(modelId)?.provider === 'deepseek'
-}
-
-/** Web search cannot stay on without its key or on a non-DeepSeek model. */
+/** Web search cannot stay on without the Tavily key. */
 export function clampWebMode(modes: ComposerModes, allowed: boolean): ComposerModes {
   return { ...modes, web: modes.web && allowed }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canDeleteChat, clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat, webSearchAllowed } from './chat-session'
+import { canDeleteChat, clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from './chat-session'
 
 describe('shouldRefreshHistory', () => {
   it('refreshes when a response settles, including an error', () => {
@@ -40,16 +40,6 @@ describe('deleteTargetFor', () => {
     expect(deleteTargetFor('c2', 'c1', false)).toBe('c2')
     expect(deleteTargetFor('c1', 'c1', true)).toBeNull()
     expect(deleteTargetFor('c1', 'c1', false)).toBe('c1')
-  })
-})
-
-describe('webSearchAllowed', () => {
-  it('allows web search only for DeepSeek models when its key is set', () => {
-    expect(webSearchAllowed('deepseek-v4-pro', true)).toBe(true)
-    expect(webSearchAllowed('deepseek-flash', true)).toBe(true)
-    expect(webSearchAllowed('kimi-k3', true)).toBe(false)
-    expect(webSearchAllowed('deepseek-v4-pro', false)).toBe(false)
-    expect(webSearchAllowed('', true)).toBe(false)
   })
 })
 

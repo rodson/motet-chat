@@ -7,6 +7,7 @@ const KEYS = [
   'OPENAI_API_KEY',
   'ANTHROPIC_API_KEY',
   'GOOGLE_GENERATIVE_AI_API_KEY',
+  'TAVILY_API_KEY',
 ] as const
 
 let route: typeof import('./route')
@@ -30,7 +31,7 @@ describe('GET /api/models', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       available: ['deepseek-flash', 'deepseek-v4-pro', 'kimi-k3'],
-      webSearch: true,
+      webSearch: false,
     })
   })
 
@@ -42,5 +43,13 @@ describe('GET /api/models', () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-test')
 
     expect(await route.GET().json()).toEqual({ available: ['gpt-5.6'], webSearch: false })
+  })
+
+  it('reports web search only from the Tavily key', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'tvly-test')
+    expect(await route.GET().json()).toEqual({ available: [], webSearch: true })
+
+    vi.stubEnv('OPENAI_API_KEY', 'sk-test')
+    expect(await route.GET().json()).toEqual({ available: ['gpt-5.6'], webSearch: true })
   })
 })

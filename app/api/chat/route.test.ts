@@ -31,7 +31,7 @@ vi.mock('ai', async (importOriginal) => {
 
 vi.mock('@ai-sdk/deepseek', () => ({
   deepseek: Object.assign((id: string) => id, {
-    responses: (id: string) => id,
+    responses: (id: string) => ({ responses: id }),
     tools: { webSearch: () => ({}) },
   }),
 }))
@@ -44,7 +44,7 @@ const finalMessages: UIMessage[] = [
   ...messages,
   { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Hello' }] },
 ]
-// A saved web-search turn: a provider-executed tool part plus the answer.
+// A saved DeepSeek web-search turn: a provider-executed tool part plus the answer.
 const webHistory = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'games?' }] },
   {
@@ -60,9 +60,12 @@ const webHistory = [
     ],
   },
 ] as unknown as UIMessage[]
+// The same turn with the new client-executed tool part.
+const clientHistory = structuredClone(webHistory) as unknown as UIMessage[]
+clientHistory[1]!.parts[0] = { ...(clientHistory[1]!.parts[0] as object), providerExecuted: false } as never
 
-const sentMessages = () =>
-  (streamText.mock.calls[0]?.[0] as { messages: unknown[] }).messages
+const sentMessages = (call = 0) =>
+  (streamText.mock.calls[call]?.[0] as { messages: unknown[] }).messages
 
 let route: typeof import('./route')
 let store: typeof import('../../../lib/history-store')
@@ -77,6 +80,7 @@ const post = (body: object) =>
 beforeEach(async () => {
   vi.stubEnv('CHAT_DB_PATH', ':memory:')
   vi.stubEnv('DEEPSEEK_API_KEY', 'sk-test')
+  vi.stubEnv('TAVILY_API_KEY', 'tvly-test')
   vi.resetModules()
   captured.length = 0
   streamText.mockClear()
@@ -147,6 +151,20 @@ describe('POST /api/chat persistence', () => {
 
     expect(captured[0].originalMessages).toEqual(messages)
     expect(typeof captured[0].onEnd).toBe('function')
+    const options = streamText.mock.calls[0]?.[0] as { tools?: { webSearch?: { execute?: unknown } }; stopWhen?: unknown }
+    expect(typeof options.tools?.webSearch?.execute).toBe('function')
+    expect(typeof options.stopWhen).toBe('function')
+  })
+
+  it('rejects a web turn without a Tavily key', async () => {
+    vi.stubEnv('TAVILY_API_KEY', undefined)
+    const res = await route.POST(post({ chatId, messages, web: true }))
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({
+      error: 'TAVILY_API_KEY is not set. Add it to .env.local and restart the dev server.',
+    })
+    expect(streamText).not.toHaveBeenCalled()
   })
 
   it('stamps the model on start and the turn duration on finish only', async () => {
@@ -165,10 +183,10 @@ describe('POST /api/chat persistence', () => {
     expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
   })
 
-  it('stamps the web-search model even when the selector chose another', async () => {
+  it('stamps the selected model even when web search is on', async () => {
     await route.POST(post({ chatId, messages, model: 'deepseek-flash', web: true }))
 
-    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-flash' })
   })
 
   it('rejects a model whose key is not set', async () => {
@@ -195,13 +213,26 @@ describe('POST /api/chat persistence', () => {
     expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'kimi-k3' })
   })
 
-  it('forces V4 Pro and stamps it when web search is on', async () => {
+  it('keeps the selected model and its thinking options with web on', async () => {
+    vi.stubEnv('MOONSHOT_API_KEY', 'sk-test')
     await route.POST(post({ chatId, messages, model: 'kimi-k3', web: true }))
 
-    const options = streamText.mock.calls[0]?.[0] as { model?: unknown; tools?: unknown }
-    expect(options.model).toBe('deepseek-v4-pro')
-    expect(options.tools).toEqual({ webSearch: {} })
-    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-v4-pro' })
+    const options = streamText.mock.calls[0]?.[0] as {
+      model?: unknown; tools?: { webSearch?: { execute?: unknown } }; providerOptions?: unknown
+    }
+    expect(options.model).toBeDefined()
+    expect(typeof options.tools?.webSearch?.execute).toBe('function')
+    expect(options.providerOptions).toEqual(providerOptionsFor('kimi-k3', true))
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'kimi-k3' })
+  })
+
+  it('keeps no tools when web is off', async () => {
+    vi.stubEnv('MOONSHOT_API_KEY', 'sk-test')
+    await route.POST(post({ chatId, messages, model: 'kimi-k3' }))
+
+    const options = streamText.mock.calls[0]?.[0] as { tools?: unknown; stopWhen?: unknown }
+    expect(options.tools).toBeUndefined()
+    expect(options.stopWhen).toBeUndefined()
   })
 
   it('stamps an Anthropic model when its key is configured', async () => {
@@ -211,17 +242,39 @@ describe('POST /api/chat persistence', () => {
     expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'claude-opus-5-5' })
   })
 
-  it('drops DeepSeek web tool parts from history sent to another provider', async () => {
+  it('drops DeepSeek web tool parts from history for every model', async () => {
     vi.stubEnv('GOOGLE_GENERATIVE_AI_API_KEY', 'sk-test')
     const res = await route.POST(post({ chatId, messages: webHistory, model: 'gemini-3.8-flash' }))
-
     expect(res.status).toBe(200)
     expect(JSON.stringify(sentMessages())).not.toContain('webSearch')
     expect(JSON.stringify(sentMessages())).toContain('Thirteen games.')
+
+    await route.POST(post({ chatId, messages: webHistory, model: 'deepseek-flash' }))
+    expect(JSON.stringify(sentMessages(1))).not.toContain('webSearch')
+    expect(JSON.stringify(sentMessages(1))).toContain('Thirteen games.')
   })
 
-  it('keeps web tool parts in the history sent to DeepSeek', async () => {
-    await route.POST(post({ chatId, messages: webHistory, web: true }))
+  it('keeps a stopped web turn usable on the next request', async () => {
+    const stoppedWebHistory = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'games?' }] },
+      {
+        id: 'a1', role: 'assistant',
+        parts: [{
+          type: 'tool-webSearch', toolCallId: 'c7', state: 'input-available',
+          input: { query: 'nba' }, output: undefined,
+        }],
+      },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'and now?' }] },
+    ] as unknown as UIMessage[]
+    const res = await route.POST(post({ chatId, messages: stoppedWebHistory }))
+
+    expect(res.status).toBe(200)
+    expect(JSON.stringify(sentMessages())).not.toContain('tool-call')
+    expect(JSON.stringify(sentMessages())).toContain('and now?')
+  })
+
+  it('keeps client tool parts in history', async () => {
+    await route.POST(post({ chatId, messages: clientHistory, web: true }))
 
     expect(JSON.stringify(sentMessages())).toContain('webSearch')
   })

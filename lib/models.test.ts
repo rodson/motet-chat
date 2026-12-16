@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MODELS, WEB_MODEL_ID, modelById, readModelName, resolveModel } from './models'
+import { MODELS, modelById, readModelName, resolveModel } from './models'
 
 describe('MODELS', () => {
   it('lists exactly one provider and key for each of the seven models', () => {
@@ -21,7 +21,6 @@ describe('MODELS', () => {
       ['anthropic', 'ANTHROPIC_API_KEY'],
       ['google', 'GOOGLE_GENERATIVE_AI_API_KEY'],
     ])
-    expect(WEB_MODEL_ID).toBe('deepseek-v4-pro')
   })
 
   it('looks up a definition by its id', () => {

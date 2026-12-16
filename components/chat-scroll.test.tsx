@@ -54,7 +54,7 @@ describe('thread follow', () => {
   it('follows every commit and forces the bottom when a new turn is sent', async () => {
     const user = userEvent.setup()
     render(<Chat />)
-    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+    await waitFor(() => expect(screen.getByRole('button', { name: /DeepSeek Flash/ })).toBeEnabled())
     expect(followMock).toHaveBeenCalledWith()
 
     await user.type(screen.getByRole('textbox'), 'hello{Enter}')

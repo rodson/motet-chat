@@ -11,14 +11,10 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
-import { ModelPicker } from './model-picker'
-import { ModeChips } from './mode-chips'
-import { MessageCitations } from './message-citations'
-import { MotetChatMark } from './motet-chat-mark'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
-import { formatDoneLabel, readModelName, toMotetParts } from '@/lib/chat'
-import { clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat, webSearchAllowed } from '@/lib/chat-session'
+import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
+import { clampWebMode, deleteTargetFor, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
@@ -104,7 +100,7 @@ export function Chat() {
   useEffect(() => {
     const nextModel = selectModel(model, availability?.available ?? null)
     setModel(nextModel)
-    setModes((current) => clampWebMode(current, webSearchAllowed(nextModel, availability?.webSearch ?? false)))
+    setModes((current) => clampWebMode(current, availability?.webSearch ?? false))
   }, [availability])
 
   // Covers a completed response, a Stop, and an error alike.
@@ -194,17 +190,7 @@ export function Chat() {
     setInput('')
   }
 
-  const searchAllowed = webSearchAllowed(model, availability?.webSearch ?? false)
-  const modelControl = (
-    <ModelPicker
-      available={availability?.available ?? null}
-      value={model}
-      onChange={(id) => {
-        setModel(id)
-        setModes((current) => clampWebMode(current, webSearchAllowed(id, availability?.webSearch ?? false)))
-      }}
-    />
-  )
+  const searchAllowed = availability?.webSearch ?? false
 
   return (
     <MotetProvider theme={theme} className="flex h-dvh flex-col bg-[var(--mt-bg-canvas)]">
@@ -267,12 +253,9 @@ export function Chat() {
                     id={message.id}
                     role={message.role === 'user' ? 'user' : 'assistant'}
                     parts={toMotetParts(message, { streaming: busy && message.role === 'assistant' && message.id === lastId })}
-                    modelName={message.role === 'assistant' ? readModelName(message.metadata) : undefined}
                     streaming={busy && message.role === 'assistant' && message.id === lastId}
-                    avatar={message.role === 'assistant' ? <MotetChatMark size={18} /> : undefined}
                     processLabels={{ formatDone: formatDoneLabel }}
                   />
-                  {message.role === 'assistant' && <MessageCitations parts={message.parts} />}
                 </div>
               ))}
               {(modelsError || availability?.available.length === 0) && (
@@ -295,16 +278,15 @@ export function Chat() {
               onSubmit={send}
               onStop={() => stop()}
               isStreaming={busy}
-              toolbar={
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <ModeChips
-                    modes={modes}
-                    onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
-                    webAllowed={searchAllowed}
-                  />
-                  {modelControl}
-                </div>
-              }
+              modes={modes}
+              onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
+              disabledModes={{ web: !searchAllowed }}
+              models={availability?.available.length === 0 ? [] : MODELS.map((item) => ({
+                ...item,
+                disabled: !isModelEnabled(item.id, availability?.available ?? null),
+              }))}
+              model={model}
+              onModelChange={setModel}
               placeholder="Ask anything…"
               className="motet-chat-composer"
             />

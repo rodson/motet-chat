@@ -1,4 +1,4 @@
-import type { UIMessage } from 'ai'
+import { isToolUIPart, type UIMessage } from 'ai'
 
 /** A row as stored in SQLite: messages is JSON.stringify(UIMessage[]). */
 export interface ChatRow {
@@ -75,9 +75,20 @@ export function parseStoredMessages(value: string): UIMessage[] | undefined {
 export function finalizeMessages(messages: UIMessage[]): UIMessage[] {
   return messages.map((message) => ({
     ...message,
-    parts: message.parts.map((part) =>
-      'state' in part && part.state === 'streaming' ? { ...part, state: 'done' as const } : part,
-    ),
+    parts: message.parts
+      // A Stop mid-search leaves a tool call with no result; persisting it would
+      // spin forever and turn the next request into a missing-tool-result error.
+      .filter((part) => {
+        if (!isToolUIPart(part)) return true
+        return (
+          part.state === 'output-denied' ||
+          part.state === 'output-error' ||
+          (part.state === 'output-available' && part.preliminary !== true)
+        )
+      })
+      .map((part) =>
+        'state' in part && part.state === 'streaming' ? { ...part, state: 'done' as const } : part,
+      ),
   }))
 }
 

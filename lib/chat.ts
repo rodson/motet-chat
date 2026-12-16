@@ -1,5 +1,5 @@
 import { getToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from 'ai'
-import type { ChatMessagePart, ProcessStep } from 'motet-ui'
+import type { ChatMessagePart, CitationSource, ProcessStep } from 'motet-ui'
 
 export { MODELS, resolveModel, readModelName } from './models'
 
@@ -36,6 +36,16 @@ function readDuration(metadata: unknown): number | null {
 function cleanUrl(url: string): string {
   const hash = url.indexOf('#')
   return hash !== -1 && url.startsWith('ws_call_id=', hash + 1) ? url.slice(0, hash) : url
+}
+
+/** Model output can carry arbitrary URLs; only web URLs become citations. */
+function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
 }
 
 /** One row for a reasoning part, or nothing while it has no text. */
@@ -122,11 +132,44 @@ export function toMotetParts(message: UIMessage, { streaming }: { streaming: boo
     -1,
   )
   const steps: ProcessStep[] = []
+  const sources: CitationSource[] = []
+  const seen = new Set<string>()
+  const addSource = (id: string, title: string, rawUrl: string, favicon?: string) => {
+    const url = cleanUrl(rawUrl)
+    if (!isWebUrl(url) || seen.has(url)) return
+    seen.add(url)
+    sources.push({
+      id: id || url,
+      title: title || url,
+      url,
+      ...(favicon && isWebUrl(favicon) ? { favicon } : {}),
+    })
+  }
 
   message.parts.forEach((part, index) => {
     // Tool parts are checked first: their type is `tool-<name>` or `dynamic-tool`.
     if (isToolUIPart(part)) {
       steps.push(...toolSteps(part))
+      if (part.state === 'output-available') {
+        const results = (part.output as { results?: unknown } | undefined)?.results
+        if (Array.isArray(results)) {
+          for (const item of results) {
+            if (typeof item !== 'object' || item === null) continue
+            const result = item as { title?: unknown; url?: unknown; favicon?: unknown }
+            if (typeof result.url !== 'string') continue
+            addSource(
+              '',
+              typeof result.title === 'string' ? result.title : result.url,
+              result.url,
+              typeof result.favicon === 'string' ? result.favicon : undefined,
+            )
+          }
+        }
+      }
+      return
+    }
+    if (part.type === 'source-url') {
+      addSource(part.sourceId ?? '', part.title ?? '', part.url)
       return
     }
     switch (part.type) {
@@ -158,6 +201,6 @@ export function toMotetParts(message: UIMessage, { streaming }: { streaming: boo
     }
   }
 
-  // The library no longer has a `sources` part, so `source-url` parts stay undrawn.
+  if (sources.length > 0) parts.push({ type: 'sources', sources })
   return parts
 }
