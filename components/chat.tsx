@@ -16,6 +16,7 @@ import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
+import { renderHostPreview } from './office-preview'
 import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
 import { ACCEPT, addAttachments, type PendingAttachment } from '@/lib/attachments'
 import { closeTab, DEFAULT_PREVIEW_WIDTH, MAX_PREVIEW_WIDTH, MIN_PREVIEW_WIDTH, clampPreviewWidth, openTab, type PreviewFile } from '@/lib/file-preview'
@@ -459,6 +460,7 @@ export function Chat() {
               activeId={activePreviewId}
               onSelect={setActivePreviewId}
               onClose={closePreview}
+              renderPreview={renderHostPreview}
               style={{ '--preview-width': `${previewWidth}%` } as CSSProperties}
               className="fixed inset-y-0 right-0 z-30 w-full border-l border-[var(--mt-border-subtle)] shadow-[var(--mt-shadow-popover)] lg:static lg:z-auto lg:w-[var(--preview-width)] lg:shrink-0 lg:shadow-none"
             />

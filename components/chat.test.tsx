@@ -24,6 +24,24 @@ vi.mock('@ai-sdk/react', () => ({
   }),
 }))
 
+vi.mock('motet-ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('motet-ui')>()
+  return {
+    ...actual,
+    FilePreviewPane: (props: Record<string, unknown>) => (
+      <div data-testid="preview-pane-wrapper" data-has-renderer={String(typeof props.renderPreview === 'function')}>
+        <actual.FilePreviewPane {...(props as Parameters<typeof actual.FilePreviewPane>[0])} />
+      </div>
+    ),
+  }
+})
+
+// The real PDF renderer pulls in pdfjs-dist, which needs browser workers;
+// these tests only care that the pane receives the host dispatcher.
+vi.mock('@/components/pdf-preview', () => ({
+  PdfPreviewBody: () => <div data-testid="pdf-body" />,
+}))
+
 const urlChatId = '11111111-1111-4111-8111-111111111111'
 
 const history: ChatSummary[] = [
@@ -285,7 +303,7 @@ describe('File preview panel', () => {
     ])
     await user.click(await screen.findByRole('button', { name: 'Open report.pdf' }))
     expect(screen.getAllByRole('tab')).toHaveLength(1)
-    expect(screen.getByRole('tabpanel').querySelector('iframe')).toBeInTheDocument()
+    expect(screen.getByTestId('pdf-body')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Open notes.txt' }))
     expect(screen.getAllByRole('tab')).toHaveLength(2)
@@ -344,7 +362,7 @@ describe('File preview panel', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open report.pdf' }))
     expect(screen.getByRole('tab', { name: 'report.pdf' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tabpanel').querySelector('iframe')).toHaveAttribute('src', 'data:application/pdf;base64,AAAA')
+    expect(screen.getByRole('tabpanel')).toContainElement(screen.getByTestId('pdf-body'))
   })
 })
 
@@ -561,5 +579,23 @@ describe('Chat attachments', () => {
     await user.click(screen.getByRole('textbox'))
     await user.keyboard('{Enter}')
     expect(sendMessageMock).not.toHaveBeenCalled()
+  })
+
+  it('gives the preview pane the Office renderer', async () => {
+    const user = userEvent.setup()
+    messagesMock.current = [{
+      id: 'm1',
+      role: 'user',
+      parts: [{
+        type: 'file',
+        mediaType: 'application/vnd.ms-excel',
+        filename: '成绩表.xls',
+        url: 'data:application/vnd.ms-excel;base64,QUJD',
+      }],
+    }]
+    render(<Chat />)
+
+    await user.click(await screen.findByRole('button', { name: 'Open 成绩表.xls' }))
+    expect(await screen.findByTestId('preview-pane-wrapper')).toHaveAttribute('data-has-renderer', 'true')
   })
 })

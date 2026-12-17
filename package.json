@@ -21,11 +21,15 @@
     "@ai-sdk/openai": "^4.0.133",
     "@ai-sdk/react": "^4.0.199",
     "ai": "^7.1.4",
+    "fflate": "0.8.4",
     "lucide-react": "^1.90.0",
+    "mammoth": "1.13.1",
     "motet-ui": "^0.2.0",
     "next": "16.5.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "xlsx": "0.18.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
