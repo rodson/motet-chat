@@ -321,11 +321,11 @@ export function Chat() {
               }))}
               model={model}
               onModelChange={setModel}
-              attachments={attachments.map((item) => ({
-                id: item.id,
-                name: item.name,
-                size: item.size,
-                mediaType: item.mediaType,
+              attachments={attachments.map(({ id, name, mediaType, part }) => ({
+                id,
+                name,
+                mediaType,
+                url: part.url,
               }))}
               onAttach={(files) => void attach(files)}
               onRemoveAttachment={removeAttachment}

@@ -190,9 +190,59 @@ describe('Chat delete confirmation', () => {
   })
 })
 
+describe('Composer control order', () => {
+  it('keeps an icon-only attach button first, with spacing only and no dividers', async () => {
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    const attach = screen.getByRole('button', { name: 'Attach files' })
+    expect(attach).toHaveTextContent('')
+    expect(attach.className).toContain('w-8')
+    expect(container.querySelectorAll('[data-mt-composer-divider]')).toHaveLength(0)
+    expect(container.querySelector('.motet-chat-composer')).not.toHaveAttribute('attachlabel')
+
+    const picker = screen.getByRole('button', { name: /DeepSeek Flash/ })
+    const think = screen.getByRole('button', { name: 'Think' })
+    expect(attach.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(picker.compareDocumentPosition(think) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
 describe('Chat attachments', () => {
   const notes = () => new File(['hello'], 'notes.txt', { type: 'text/plain' })
   const fileInput = (container: HTMLElement) => container.querySelector('input[type="file"]') as HTMLInputElement
+
+  it('previews images above colour-coded document chips', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(fileInput(container), [
+      new File(['png'], 'photo.png', { type: 'image/png' }),
+      new File(['pdf'], 'report.pdf', { type: 'application/pdf' }),
+    ])
+
+    const thumbnail = await screen.findByRole('img', { name: 'photo.png' })
+    expect(thumbnail.getAttribute('src')).toMatch(/^data:image\/png/)
+    const label = screen.getByText('report.pdf')
+    expect(thumbnail.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(document.querySelector('[data-mt-file-kind="pdf"]')).not.toBeNull()
+    expect(screen.queryByText('application/pdf')).toBeNull()
+  })
+
+  it('shows only a capped file name in the attachment row', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+    const longName = 'a-very-long-report-name-that-would-otherwise-fill-the-composer-2026.pdf'
+
+    await user.upload(fileInput(container), new File(['x'], longName, { type: 'application/pdf' }))
+    const label = await screen.findByText(longName)
+    expect(label.parentElement?.className).toContain('max-w-[240px]')
+    expect(label).toHaveAttribute('title', longName)
+    expect(screen.queryByText('1 B')).toBeNull()
+    expect(screen.queryByText('application/pdf')).toBeNull()
+  })
 
   it('sends selected files with the message', async () => {
     const user = userEvent.setup()
