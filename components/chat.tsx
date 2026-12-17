@@ -480,9 +480,17 @@ export function Chat() {
               onPointerCancel={endResize}
               onKeyDown={keyResize}
               style={{ right: `${previewWidth}%` }}
-              className="absolute inset-y-0 z-10 hidden w-2 translate-x-1/2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)] lg:flex"
+              className="absolute inset-y-0 z-10 hidden w-2 translate-x-1/2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)] lg:flex group"
             >
-              <span aria-hidden="true" className="h-full w-px bg-[var(--mt-border-subtle)]" />
+              <span
+                aria-hidden="true"
+                className="relative h-full w-px bg-[var(--mt-border-subtle)] transition-colors group-hover:bg-[var(--mt-border-strong)] group-focus-visible:bg-[var(--mt-border-strong)] group-active:bg-[var(--mt-border-strong)] [@media(hover:none)]:bg-[var(--mt-border-strong)]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-1/2 h-8 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--mt-text-secondary)] opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70 group-active:opacity-70 [@media(hover:none)]:opacity-70"
+                />
+              </span>
             </div>
           )}
         </div>

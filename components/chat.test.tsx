@@ -346,6 +346,25 @@ describe('File preview panel', () => {
     expect(screen.queryByRole('separator')).toBeNull()
   })
 
+  it('gives the resize handle a hover, focus and drag highlight', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['pdf'], 'report.pdf', { type: 'application/pdf' }))
+    await user.click(await screen.findByRole('button', { name: 'Open report.pdf' }))
+
+    const separator = screen.getByRole('separator', { name: 'Resize file preview' })
+    expect(separator).toHaveClass('group')
+    const [line] = Array.from(separator.children)
+    const [grip] = Array.from(line.children)
+    for (const state of ['group-hover', 'group-focus-visible', 'group-active']) {
+      expect(line).toHaveClass(`${state}:bg-[var(--mt-border-strong)]`)
+      expect(grip).toHaveClass(`${state}:opacity-70`)
+    }
+    expect(line).toHaveClass('transition-colors', '[@media(hover:none)]:bg-[var(--mt-border-strong)]')
+    expect(grip).toHaveClass('opacity-0', 'transition-opacity', '[@media(hover:none)]:opacity-70')
+  })
+
   it('opens a file part from an earlier message', async () => {
     const user = userEvent.setup()
     messagesMock.current = [{
