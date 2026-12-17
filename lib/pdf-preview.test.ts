@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_PDF_PIXELS, MAX_PDF_SCALE, MIN_PDF_SCALE, fitPageScale } from './pdf-preview'
+import { MAX_PDF_PIXELS, MAX_PDF_SCALE, MIN_PDF_SCALE, dataUrlBytes, fitPageScale } from './pdf-preview'
+
+describe('dataUrlBytes', () => {
+  it('decodes local base64 data URLs and rejects everything else', () => {
+    expect(new TextDecoder().decode(dataUrlBytes('data:application/pdf;base64,aGVsbG8=')!)).toBe('hello')
+    expect(dataUrlBytes('https://example.com/a.pdf')).toBeNull()
+    expect(dataUrlBytes('data:text/plain,hello')).toBeNull()
+    expect(dataUrlBytes('data:text/plain;base64,%%%%')).toBeNull()
+  })
+})
 
 describe('fitPageScale', () => {
   it('fits a page to the container width', () => {

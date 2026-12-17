@@ -9,6 +9,20 @@ export const MAX_PDF_DIMENSION = 8192
 /** One cached document per open tab at most (MAX_FILES = 5). */
 export const MAX_PDF_DOCUMENTS = 5
 
+/** Only local base64 data URLs carry attachment bytes. */
+export function dataUrlBytes(url: string): Uint8Array | null {
+  const match = /^data:[^,]*;base64,([\s\S]*)$/.exec(url)
+  if (!match) return null
+  try {
+    const binary = atob(match[1])
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
 /** Scales a PDF page (in points) to the pane width without unbounded canvases. */
 export function fitPageScale(
   page: { width: number; height: number },

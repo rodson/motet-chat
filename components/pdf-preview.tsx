@@ -2,8 +2,7 @@
 
 import type { PreviewFile } from 'motet-ui'
 import { useEffect, useRef, useState } from 'react'
-import { dataUrlBytes } from '@/lib/office-preview'
-import { MAX_PDF_DIMENSION, MAX_PDF_DOCUMENTS, MAX_PDF_PAGES, MAX_PDF_PIXELS, fitPageScale } from '@/lib/pdf-preview'
+import { MAX_PDF_DIMENSION, MAX_PDF_DOCUMENTS, MAX_PDF_PAGES, MAX_PDF_PIXELS, dataUrlBytes, fitPageScale } from '@/lib/pdf-preview'
 
 /** The small slice of the pdf.js API the host renderer uses. */
 type PdfPage = {
