@@ -16,7 +16,7 @@ import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
 import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
 import { ACCEPT, addAttachments, type PendingAttachment } from '@/lib/attachments'
-import { canDeleteChat, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
+import { canDeleteChat, chatIdFromSearch, chatUrl, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
@@ -57,6 +57,15 @@ export function Chat() {
   const changeTheme = (next: MotetTheme) => {
     localStorage.setItem(STORAGE_KEY, next)
     setTheme(next)
+  }
+
+  // Native history state keeps `/` prerendered (no useSearchParams/Suspense) and
+  // still gives every conversation a shareable, refreshable URL.
+  const syncUrl = (id: string | null, replace = false) => {
+    const next = chatUrl(window.location.search, id, window.location.pathname)
+    if (next === window.location.pathname + window.location.search) return
+    if (replace) window.history.replaceState(null, '', next)
+    else window.history.pushState(null, '', next)
   }
 
   const refreshChats = useCallback(async () => {
@@ -117,6 +126,7 @@ export function Chat() {
     setMessages([])
     chatIdRef.current = null
     setActiveId(null)
+    syncUrl(null)
     attachmentsRef.current = []
     setAttachments([])
     setAttachmentError(null)
@@ -124,18 +134,13 @@ export function Chat() {
     setSidebarOpen(false)
   }
 
-  const selectChat = async (id: string) => {
-    // Clicking the open chat only stops it; re-fetching could roll back the turn.
-    if (!shouldRestoreChat(id, activeId)) {
-      stop()
-      setSidebarOpen(false)
-      return
-    }
+  const restore = async (id: string, fromUrl = false) => {
     stop()
     try {
       const res = await fetch(`/api/chats/${id}`)
       if (!res.ok) throw new Error('Could not load conversation')
       const chat = (await res.json()) as StoredChat
+      if (!Array.isArray(chat.messages)) throw new Error('Could not load conversation')
       setMessages(chat.messages)
       chatIdRef.current = id
       setActiveId(id)
@@ -147,9 +152,22 @@ export function Chat() {
       follow(true)
     } catch (cause) {
       setHistoryError(cause instanceof Error ? cause.message : 'Could not load conversation')
+      // A stale or deleted id in the address bar should not come back on refresh.
+      if (fromUrl) syncUrl(null, true)
     } finally {
       setSidebarOpen(false)
     }
+  }
+
+  const selectChat = async (id: string) => {
+    // Clicking the open chat only stops it; re-fetching could roll back the turn.
+    if (!shouldRestoreChat(id, activeId)) {
+      stop()
+      setSidebarOpen(false)
+      return
+    }
+    syncUrl(id)
+    await restore(id, true)
   }
 
   const askDelete = (id: string) => {
@@ -206,6 +224,7 @@ export function Chat() {
     const chatId = chatIdRef.current ?? crypto.randomUUID()
     chatIdRef.current = chatId
     setActiveId(chatId)
+    syncUrl(chatId)
     const message = attachments.length > 0
       ? { text, files: attachments.map((item) => item.part) }
       : { text }
@@ -216,6 +235,26 @@ export function Chat() {
     setAttachments([])
     setAttachmentError(null)
   }
+
+  // On refresh and on back/forward the address bar drives which conversation is open.
+  const urlSyncRef = useRef<() => void>(() => {})
+  urlSyncRef.current = () => {
+    const id = chatIdFromSearch(window.location.search)
+    const canonical = chatUrl(window.location.search, id, window.location.pathname)
+    if (canonical !== window.location.pathname + window.location.search) {
+      window.history.replaceState(null, '', canonical)
+    }
+    if (id === chatIdRef.current) return
+    if (id) void restore(id, true)
+    else newChat()
+  }
+
+  useEffect(() => {
+    const onPopState = () => urlSyncRef.current()
+    onPopState()
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   const searchAllowed = availability?.webSearch ?? false
   const sidebar = (

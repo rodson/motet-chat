@@ -87,6 +87,7 @@ GET /api/chats → 侧栏列表 → GET /api/chats/[id] → setMessages() → �
 - [app/api/chat/route.ts](app/api/chat/route.ts) 校验 `chatId`（客户端 `crypto.randomUUID()` 生成），传 `originalMessages` 开启持久化模式，并在 `onEnd` 落库——用户按 Stop 时也会保存。会话在第一次回复时隐式产生，没有单独的创建接口。
 - `GET /api/chats` 返回不含消息正文的摘要，`GET /api/chats/[id]` 返回一条完整会话，`DELETE /api/chats/[id]` 删除它。损坏的行会被跳过，不会让整个列表崩掉。
 - [components/chat-history.tsx](components/chat-history.tsx) 渲染侧栏；[components/chat.tsx](components/chat.tsx) 保持单个 `useChat` 实例，用 `stop()` + `setMessages()` 切换会话，流结束后刷新列表。下一次 `sendMessage` 会把恢复出的历史一起发出去，模型因此能看到之前的对话。
+- 当前会话写在 `?chat=<id>` 里（客户端 `crypto.randomUUID()` 的 UUID v4）。切换会话或首次发送时 push 带 id 的 URL，新建会话清掉参数；刷新和浏览器前进/后退时 [components/chat.tsx](components/chat.tsx) 通过 `GET /api/chats/[id]` 恢复对应会话，id 无效或会话已删除时退回 `/`。纯函数 `chatIdFromSearch` / `chatUrl` 在 [lib/chat-session.ts](lib/chat-session.ts)，用原生 `history.pushState` / `replaceState` 保持 `/` 静态预渲染（不需要 `useSearchParams` 或 Suspense 边界）。
 - 桌面端侧栏在页面流内；移动端把同一个元素放进库的 `SlideOverDrawer`，用 `side="left"`、`hideHeader`、`backdropClassName` 和面板的 `className` 让遮罩与面板在 `md` 断点一起隐藏。`title="Conversation history"` 是对话框的无障碍名称；portal、主题继承、焦点陷阱、Escape 与点遮罩关闭都由库提供，app 不再自己写浮层逻辑。
 
 ## 想扩展成真正的 agent

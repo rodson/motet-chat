@@ -20,19 +20,24 @@ vi.mock('@ai-sdk/react', () => ({
   }),
 }))
 
+const urlChatId = '11111111-1111-4111-8111-111111111111'
+
 const history: ChatSummary[] = [
   { id: 'c1', title: 'First topic', createdAt: 1, updatedAt: Date.now(), messageCount: 2 },
+  { id: urlChatId, title: 'From URL', createdAt: 2, updatedAt: Date.now(), messageCount: 1 },
 ]
 
 const response = (body: unknown) => ({ ok: true, json: async () => body }) as Response
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/')
   fetchMock.mockReset()
   sendMessageMock.mockReset()
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
     if (url === '/api/chats') return response(history)
     if (url.startsWith('/api/chats/') && init?.method === 'DELETE') return response({})
+    if (url.startsWith('/api/chats/')) return response({ messages: [] })
     return response({})
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -205,6 +210,61 @@ describe('Composer control order', () => {
     const think = screen.getByRole('button', { name: 'Think' })
     expect(attach.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(picker.compareDocumentPosition(think) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('Chat URL state', () => {
+  it('restores the conversation named in the URL on load', async () => {
+    window.history.replaceState(null, '', `/?chat=${urlChatId}`)
+    render(<Chat />)
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === `/api/chats/${urlChatId}`)).toBe(true))
+    expect(screen.getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-current', 'true')
+    expect(window.location.search).toBe(`?chat=${urlChatId}`)
+  })
+
+  it('clears an invalid chat id from the URL', async () => {
+    window.history.replaceState(null, '', '/?chat=not-a-uuid')
+    render(<Chat />)
+
+    await waitFor(() => expect(window.location.search).toBe(''))
+    expect(fetchMock.mock.calls.some(([url]) => url.startsWith('/api/chats/not-a-uuid'))).toBe(false)
+  })
+
+  it('writes the id when switching and clears it on a new chat', async () => {
+    const user = userEvent.setup()
+    render(<Chat />)
+    await screen.findByText('From URL')
+
+    await user.click(screen.getByRole('button', { name: 'From URL' }))
+    await waitFor(() => expect(window.location.search).toBe(`?chat=${urlChatId}`))
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(window.location.search).toBe('')
+  })
+
+  it('writes the new chat id on the first send', async () => {
+    const user = userEvent.setup()
+    render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}')
+    await waitFor(() => expect(window.location.search).toMatch(/^\?chat=[0-9a-f-]{36}$/))
+  })
+
+  it('follows a browser back navigation', async () => {
+    const user = userEvent.setup()
+    render(<Chat />)
+    await screen.findByText('From URL')
+
+    await user.click(screen.getByRole('button', { name: 'From URL' }))
+    await waitFor(() => expect(window.location.search).toBe(`?chat=${urlChatId}`))
+
+    window.history.replaceState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'From URL' })).not.toHaveAttribute('aria-current', 'true'),
+    )
   })
 })
 

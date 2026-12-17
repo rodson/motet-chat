@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { canDeleteChat, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from './chat-session'
+import { canDeleteChat, chatIdFromSearch, chatUrl, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from './chat-session'
+
+const uuid = '11111111-1111-4111-8111-111111111111'
+
+describe('chat URL state', () => {
+  it('reads only a client-generated UUID v4 chat id', () => {
+    expect(chatIdFromSearch(`?chat=${uuid}`)).toBe(uuid)
+    expect(chatIdFromSearch('?chat=c1')).toBeNull()
+    expect(chatIdFromSearch('?chat=not-a-uuid')).toBeNull()
+    expect(chatIdFromSearch('')).toBeNull()
+    expect(chatIdFromSearch('?foo=bar')).toBeNull()
+  })
+
+  it('builds a canonical URL that keeps other params', () => {
+    expect(chatUrl('?foo=bar', uuid, '/app')).toBe(`/app?foo=bar&chat=${uuid}`)
+    expect(chatUrl(`?chat=${uuid}&foo=bar`, null, '/app')).toBe('/app?foo=bar')
+    expect(chatUrl(`?chat=${uuid}`, null)).toBe('/')
+    expect(chatUrl('', uuid)).toBe(`/?chat=${uuid}`)
+  })
+})
 
 describe('shouldRefreshHistory', () => {
   it('refreshes when a response settles, including an error', () => {

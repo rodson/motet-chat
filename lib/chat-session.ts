@@ -1,5 +1,20 @@
 import type { ChatStatus } from 'ai'
 import type { ComposerModes } from 'motet-ui'
+import { parseChatId } from './history'
+
+/** The active conversation lives in `?chat=<id>`; only client-generated UUIDs count. */
+export function chatIdFromSearch(search: string): string | null {
+  return parseChatId(new URLSearchParams(search).get('chat')) ?? null
+}
+
+/** Canonical URL for a conversation (or a new chat), keeping other query params. */
+export function chatUrl(search: string, id: string | null, pathname = '/'): string {
+  const params = new URLSearchParams(search)
+  if (id) params.set('chat', id)
+  else params.delete('chat')
+  const query = params.toString()
+  return query ? `${pathname}?${query}` : pathname
+}
 
 /** Refresh the sidebar exactly when a response settles (finished, stopped, or failed). */
 export function shouldRefreshHistory(previous: ChatStatus, next: ChatStatus): boolean {
