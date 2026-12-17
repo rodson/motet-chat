@@ -1,21 +1,24 @@
 'use client'
 
 import { useChat } from '@ai-sdk/react'
+import { PanelRightClose, PanelRightOpen } from 'lucide-react'
 import {
   ChatMessage,
+  FilePreviewPane,
   MotetProvider,
   PromptComposer,
   SlideOverDrawer,
   useStickyScroll,
   type ComposerModes,
 } from 'motet-ui'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
 import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
 import { ACCEPT, addAttachments, type PendingAttachment } from '@/lib/attachments'
+import { closeTab, DEFAULT_PREVIEW_WIDTH, MAX_PREVIEW_WIDTH, MIN_PREVIEW_WIDTH, clampPreviewWidth, openTab, type PreviewFile } from '@/lib/file-preview'
 import { canDeleteChat, chatIdFromSearch, chatUrl, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
@@ -40,6 +43,10 @@ export function Chat() {
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [previewTabs, setPreviewTabs] = useState<PreviewFile[]>([])
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(true)
+  const [previewWidth, setPreviewWidth] = useState(DEFAULT_PREVIEW_WIDTH)
   // null means a new-conversation draft: the id appears on the first send.
   const chatIdRef = useRef<string | null>(null)
   // FileReader is async, so keep the latest pending list in a ref and serialize
@@ -47,6 +54,8 @@ export function Chat() {
   // the file cap is checked against the true count.
   const attachmentsRef = useRef<PendingAttachment[]>([])
   const attachQueue = useRef(Promise.resolve())
+  const previewRowRef = useRef<HTMLDivElement>(null)
+  const resizeDrag = useRef<{ startX: number; startWidth: number } | null>(null)
   const prevStatus = useRef(status)
   const { ref: thread, follow } = useStickyScroll<HTMLDivElement>({ deps: [messages, status, error] })
 
@@ -256,6 +265,45 @@ export function Chat() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
+  const openPreview = (file: PreviewFile) => {
+    if (!file.url.startsWith('data:')) return
+    const next = openTab(previewTabs, file)
+    setPreviewTabs(next.tabs)
+    setActivePreviewId(next.activeId)
+  }
+
+  const closePreview = (id: string) => {
+    const next = closeTab(previewTabs, activePreviewId, id)
+    setPreviewTabs(next.tabs)
+    setActivePreviewId(next.activeId)
+  }
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    resizeDrag.current = { startX: event.clientX, startWidth: previewWidth }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+  }
+
+  const dragResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = resizeDrag.current
+    if (!drag) return
+    // jsdom has no layout; the fallback keeps the maths testable.
+    const rowWidth = previewRowRef.current?.getBoundingClientRect().width || 1000
+    setPreviewWidth(clampPreviewWidth(drag.startWidth, ((drag.startX - event.clientX) / rowWidth) * 100))
+  }
+
+  const endResize = () => { resizeDrag.current = null }
+
+  const keyResize = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      setPreviewWidth((width) => clampPreviewWidth(width, 2))
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      setPreviewWidth((width) => clampPreviewWidth(width, -2))
+    }
+  }
+
   const searchAllowed = availability?.webSearch ?? false
   const sidebar = (
     <ChatHistory
@@ -293,86 +341,148 @@ export function Chat() {
           {sidebar}
         </SlideOverDrawer>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center justify-between gap-3 border-b border-[var(--mt-border-subtle)] px-4 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                aria-label="Toggle history"
-                onClick={() => setSidebarOpen((open) => !open)}
-                className="rounded-md px-2 py-1 text-sm text-[var(--mt-text-primary)] hover:bg-[var(--mt-bg-hover)] md:hidden"
-              >
-                ☰
-              </button>
-              <BrandLogo />
-              <h1 className="text-sm font-semibold text-[var(--mt-text-primary)]">Motet Chat</h1>
-            </div>
-          </header>
+        <div ref={previewRowRef} className="relative flex min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <header className="flex min-h-12 items-center justify-between gap-3 border-b border-[var(--mt-border-subtle)] px-4 py-2">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  aria-label="Toggle history"
+                  onClick={() => setSidebarOpen((open) => !open)}
+                  className="rounded-md px-2 py-1 text-sm text-[var(--mt-text-primary)] hover:bg-[var(--mt-bg-hover)] md:hidden"
+                >
+                  ☰
+                </button>
+                <BrandLogo />
+                <h1 className="text-sm font-semibold text-[var(--mt-text-primary)]">Motet Chat</h1>
+              </div>
+              {previewTabs.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={previewOpen ? 'Hide file preview' : 'Show file preview'}
+                  onClick={() => setPreviewOpen((open) => !open)}
+                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--mt-text-secondary)] hover:bg-[var(--mt-bg-hover)] hover:text-[var(--mt-text-primary)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)]"
+                >
+                  {previewOpen
+                    ? <PanelRightClose size={16} aria-hidden="true" />
+                    : <PanelRightOpen size={16} aria-hidden="true" />}
+                </button>
+              )}
+            </header>
 
-          <div ref={thread} className="flex-1 overflow-y-auto">
-            <div className="mx-auto flex min-h-full max-w-2xl flex-col gap-6 px-4 py-8">
-              {messages.length === 0 && (
-                <div className="flex flex-1 items-center justify-center">
-                  <ChatWelcome />
-                </div>
+            <div ref={thread} className="flex-1 overflow-y-auto">
+              <div className="mx-auto flex min-h-full max-w-2xl flex-col gap-6 px-4 py-8">
+                {messages.length === 0 && (
+                  <div className="flex flex-1 items-center justify-center">
+                    <ChatWelcome />
+                  </div>
+                )}
+                {messages.map((message) => (
+                  <div key={message.id} className="flex flex-col gap-3">
+                    <ChatMessage
+                      id={message.id}
+                      role={message.role === 'user' ? 'user' : 'assistant'}
+                      parts={toMotetParts(message)}
+                      streaming={busy && message.role === 'assistant' && message.id === lastId}
+                      processLabels={{ formatDone: formatDoneLabel }}
+                      onOpenFile={(part) => {
+                        if (!part.url) return
+                        openPreview({
+                          id: part.url,
+                          name: part.filename ?? part.mediaType,
+                          mediaType: part.mediaType,
+                          url: part.url,
+                        })
+                      }}
+                    />
+                  </div>
+                ))}
+                {(modelsError || availability?.available.length === 0) && (
+                  <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
+                    {modelsError ?? 'No model API key is configured. Add one to .env.local and restart the server.'}
+                  </p>
+                )}
+                {error && (
+                  <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
+                    {error.message}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="mx-auto w-full max-w-2xl px-4 pb-4">
+              {attachmentError && (
+                <p role="alert" className="text-sm text-[var(--mt-status-danger)]">{attachmentError}</p>
               )}
-              {messages.map((message) => (
-                <div key={message.id} className="flex flex-col gap-3">
-                  <ChatMessage
-                    id={message.id}
-                    role={message.role === 'user' ? 'user' : 'assistant'}
-                    parts={toMotetParts(message)}
-                    streaming={busy && message.role === 'assistant' && message.id === lastId}
-                    processLabels={{ formatDone: formatDoneLabel }}
-                  />
-                </div>
-              ))}
-              {(modelsError || availability?.available.length === 0) && (
-                <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
-                  {modelsError ?? 'No model API key is configured. Add one to .env.local and restart the server.'}
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
-                  {error.message}
-                </p>
-              )}
+              <PromptComposer
+                value={input}
+                onChange={setInput}
+                onSubmit={send}
+                onStop={() => stop()}
+                isStreaming={busy}
+                canSubmit={canSubmit}
+                modes={modes}
+                onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
+                disabledModes={{ web: !searchAllowed }}
+                models={availability?.available.length === 0 ? [] : MODELS.map((item) => ({
+                  ...item,
+                  disabled: !isModelEnabled(item.id, availability?.available ?? null),
+                }))}
+                model={model}
+                onModelChange={setModel}
+                attachments={attachments.map(({ id, name, mediaType, part }) => ({
+                  id,
+                  name,
+                  mediaType,
+                  url: part.url,
+                }))}
+                onAttach={(files) => void attach(files)}
+                onRemoveAttachment={removeAttachment}
+                onOpenAttachment={(id) => {
+                  const item = attachmentsRef.current.find((pending) => pending.id === id)
+                  if (item) openPreview({
+                    id: item.part.url,
+                    name: item.name,
+                    mediaType: item.mediaType,
+                    url: item.part.url,
+                  })
+                }}
+                accept={ACCEPT}
+                placeholder="Ask anything…"
+                className="motet-chat-composer"
+              />
             </div>
           </div>
-
-          <div className="mx-auto w-full max-w-2xl px-4 pb-4">
-            {attachmentError && (
-              <p role="alert" className="text-sm text-[var(--mt-status-danger)]">{attachmentError}</p>
-            )}
-            <PromptComposer
-              value={input}
-              onChange={setInput}
-              onSubmit={send}
-              onStop={() => stop()}
-              isStreaming={busy}
-              canSubmit={canSubmit}
-              modes={modes}
-              onModesChange={(next) => setModes(clampWebMode(next, searchAllowed))}
-              disabledModes={{ web: !searchAllowed }}
-              models={availability?.available.length === 0 ? [] : MODELS.map((item) => ({
-                ...item,
-                disabled: !isModelEnabled(item.id, availability?.available ?? null),
-              }))}
-              model={model}
-              onModelChange={setModel}
-              attachments={attachments.map(({ id, name, mediaType, part }) => ({
-                id,
-                name,
-                mediaType,
-                url: part.url,
-              }))}
-              onAttach={(files) => void attach(files)}
-              onRemoveAttachment={removeAttachment}
-              accept={ACCEPT}
-              placeholder="Ask anything…"
-              className="motet-chat-composer"
+          {previewTabs.length > 0 && previewOpen && (
+            <FilePreviewPane
+              tabs={previewTabs}
+              activeId={activePreviewId}
+              onSelect={setActivePreviewId}
+              onClose={closePreview}
+              style={{ '--preview-width': `${previewWidth}%` } as CSSProperties}
+              className="fixed inset-y-0 right-0 z-30 w-full border-l border-[var(--mt-border-subtle)] shadow-[var(--mt-shadow-popover)] lg:static lg:z-auto lg:w-[var(--preview-width)] lg:shrink-0 lg:shadow-none"
             />
-          </div>
+          )}
+          {previewTabs.length > 0 && previewOpen && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize file preview"
+              aria-valuenow={Math.round(previewWidth)}
+              aria-valuemin={MIN_PREVIEW_WIDTH}
+              aria-valuemax={MAX_PREVIEW_WIDTH}
+              tabIndex={0}
+              onPointerDown={startResize}
+              onPointerMove={dragResize}
+              onPointerUp={endResize}
+              onPointerCancel={endResize}
+              onKeyDown={keyResize}
+              style={{ right: `${previewWidth}%` }}
+              className="absolute inset-y-0 z-10 hidden w-2 translate-x-1/2 cursor-col-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--mt-text-secondary)] lg:flex"
+            >
+              <span aria-hidden="true" className="h-full w-px bg-[var(--mt-border-subtle)]" />
+            </div>
+          )}
         </div>
       </div>
     </MotetProvider>

@@ -39,7 +39,7 @@ Kimi 和千问走国内端点（`https://api.moonshot.cn/v1`、`https://dashscop
 
 1. `pnpm add motet-ui`，然后在 [app/globals.css](app/globals.css) 里 `@import 'motet-ui/styles.css'` 一次（放在 `@import 'tailwindcss'` 之后）。库不强制 Tailwind，但用了就必须是 v4。
 2. 用 [MotetProvider](components/chat.tsx) 包住页面（等价于 `<div className="motet" data-mt-theme="obsidian">`）。所有 `--mt-*` 设计令牌和 `.motet` 作用域样式只在它内部生效。
-3. 聊天组件从 `motet-ui` 引入：`ChatMessage`、`PromptComposer`、`SlideOverDrawer` 和 `useStickyScroll`。`ChatMessage` 不接受一整段字符串，它接受 `parts`；当前本地构建有四种 part：`text`（assistant 文本默认走库内置 Markdown）、`process`（由 `ProcessTimeline` 渲染）、`sources`（带 favicon、标题与域名的可交互「N sources」浮层）和 `file`（与 composer 相同的带边框附件 chip：彩色类型图标 + 截断文件名；本地 `data:image/*` 显示缩略图，远程 URL 不加载）。用户消息里图片缩略图一行、文档 chip 一行。`PromptComposer` 用 `modes` / `disabledModes` / `models` / `model` / `onModelChange` 这些声明式 props 自己渲染两个模式 chip 和库的 `ModelSelector`，也用 `attachments` / `onAttach` / `onRemoveAttachment` / `accept` 自己渲染回形针按钮、隐藏的 `<input type="file" multiple>`、附件条与移除按钮（宿主只提供 `ComposerAttachment[]`）；`toolbar` 插槽仍保留为逃生口，本项目不再使用。
+3. 聊天组件从 `motet-ui` 引入：`ChatMessage`、`PromptComposer`、`FilePreviewPane`、`SlideOverDrawer` 和 `useStickyScroll`。`ChatMessage` 不接受一整段字符串，它接受 `parts`；当前本地构建有四种 part：`text`（assistant 文本默认走库内置 Markdown）、`process`（由 `ProcessTimeline` 渲染）、`sources`（带 favicon、标题与域名的可交互「N sources」浮层）和 `file`（与 composer 相同的带边框附件 chip：彩色类型图标 + 截断文件名；本地 `data:image/*` 显示缩略图，远程 URL 不加载）。用户消息里图片缩略图一行、文档 chip 一行。`PromptComposer` 用 `modes` / `disabledModes` / `models` / `model` / `onModelChange` 这些声明式 props 自己渲染两个模式 chip 和库的 `ModelSelector`，也用 `attachments` / `onAttach` / `onRemoveAttachment` / `accept` 自己渲染回形针按钮、隐藏的 `<input type="file" multiple>`、附件条与移除按钮（宿主只提供 `ComposerAttachment[]`）；`toolbar` 插槽仍保留为逃生口，本项目不再使用。
 
 库内置的 Markdown renderer 负责回答正文，围栏代码块交给 `CodeBlock`；app 不再带 `react-markdown` / `remark-gfm` / `@tailwindcss/typography`，也不再用 `renderText` 插槽。思考步骤正文退回纯文本，链接不再自动开新标签，图片被丢弃。[app/globals.css](app/globals.css) 只留两条 `@import` 和欢迎页的微光。
 
@@ -58,6 +58,13 @@ Kimi 和千问走国内端点（`https://api.moonshot.cn/v1`、`https://dashscop
 - `ChatMessage` 的头像改为 opt-in，本 app 不传（库已按无头像做左对齐），`MotetChatMark` 只用于头部、欢迎页与侧栏页脚；`processLabels.formatDone` 把步数补回 `Worked for …s · N steps` 的头部。
 - `useStickyScroll` 替掉了手写的 `scrollTop` effect，也接管了内容变化 effect：`deps: [messages, status, error]` 任一变化就跟随，读者上滚超过默认 48px 阈值时暂停跟随；新回合或恢复会话用 `follow(true)` 强制贴底。app 不再有滚动 effect。
 - 适配器现在接受宿主自己的 `rules`，app 不再有第二套 mapper：[lib/chat.ts](lib/chat.ts) 提供 `reasoning`（`Thought: …` 标签与完整详情）、`tool`（工具 action 解析成步骤，外加 Tavily `results[]` 引用）、`answer`（最后一个非空 text 是回答，之前的文本变 `note` 步骤）、`url`（去掉遗留的 `ws_call_id` 片段）和 `duration`（读取 `metadata.durationSeconds`）。库仍负责组装：一个 `process` part、一个去重且只放行 http(s) 的 `sources` part、URL/favicon 校验，以及由 `ChatMessage` 的 `streaming` 覆盖的 `done` 状态。适配器把 AI SDK 的 `file` part 映射成 `file` part（文件名 + 媒体类型，不加载 URL），并排在 `process` / `text` / `sources` 之前。宿主只负责填 `ProcessStep.detail`，步骤正文由库 `ProcessTimeline` 以纯文本渲染（不传 `renderStepDetail`），来源浮层则是库默认渲染的 `sources` part。
+
+### 文件预览面板
+
+点击文档 chip（输入框或历史消息里的）会在右侧打开预览区，每个文件一个 tab，类似聊天旁的文档查看器。库拥有该面板，也只负责上报点击（`onOpenAttachment(id)` / `onOpenFile(part)`）；tab 与面板位置由 app 决定：
+
+- 面板本身是库的 `FilePreviewPane`（`motet-ui/ai`，根入口也有）：`tablist` / `tabpanel`、与库 `Tabs` 相同的 roving-index 键盘行为、焦点环和 `--mt-*` token；PDF 用 `<iframe>`，图片按比例展示，文本文件解码成 `<pre>`，浏览器无法展示的类型给可读占位；只有本地 `data:` URL 会进入查看器，`unsupportedLabel` / `closeAllLabel` 可本地化。[lib/file-preview.ts](lib/file-preview.ts) 只保留 `openTab` / `closeTab`（按 data URL 去重、关闭时激活相邻 tab）。
+- [components/chat.tsx](components/chat.tsx) 把 `previewTabs` / `activePreviewId` 与其它聊天状态放在一起。`lg` 及以上面板占内容行可拖拽的比例（默认 45%，由 [lib/file-preview.ts](lib/file-preview.ts) 的 `clampPreviewWidth` 限制在 25–70%）：接缝上的 `role="separator"` 把手支持指针拖拽与 ArrowLeft / ArrowRight，聊天列随之缩放；窄屏改为无把手的固定覆盖层。聊天 header 与库 tab 栏同为 48px 高，交接处用一条 `--mt-border-subtle` 边线。面板内不放整体关闭按钮，改由聊天 header 的 `PanelRightClose` / `PanelRightOpen` 图标隐藏与重新打开；图片缩略图仍走库的大图 lightbox，不进该面板。
 
 ## 流式链路
 

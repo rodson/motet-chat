@@ -59,7 +59,7 @@ pnpm typecheck && pnpm lint
 
 ## 架构（需要跨文件才能看清的部分）
 
-**状态中枢**：[app/page.tsx](app/page.tsx) 只渲染 [components/chat.tsx](components/chat.tsx)。后者是唯一的 `useChat()` 实例，同时持有 model、modes、theme、availability、activeId、会话列表、sidebar/dialog 状态；`MotetProvider`（等价于 `.motet` + `data-mt-theme`）把所有 `--mt-*` token 与库样式限定在内部。纯状态判定（何时刷新列表、能否删除、切换会话是否安全、模式钳制）抽在 [lib/chat-session.ts](lib/chat-session.ts)。服务端固定渲染 Obsidian，hydration 后才从 `localStorage` 同步主题，避免属性不匹配；portalled 浮层自行复制根主题。桌面侧栏在页面流内，移动端复用同一元素作为库 `SlideOverDrawer`（`side="left"` / `hideHeader` / `backdropClassName`）的内容，portal、焦点陷阱、Escape 与关闭遮罩都归库，app 只留 `sidebarOpen` 状态。
+**状态中枢**：[app/page.tsx](app/page.tsx) 只渲染 [components/chat.tsx](components/chat.tsx)。后者是唯一的 `useChat()` 实例，同时持有 model、modes、theme、availability、activeId、会话列表、sidebar/dialog 状态；`MotetProvider`（等价于 `.motet` + `data-mt-theme`）把所有 `--mt-*` token 与库样式限定在内部。纯状态判定（何时刷新列表、能否删除、切换会话是否安全、模式钳制）抽在 [lib/chat-session.ts](lib/chat-session.ts)。服务端固定渲染 Obsidian，hydration 后才从 `localStorage` 同步主题，避免属性不匹配；portalled 浮层自行复制根主题。右侧文件预览用库的 `FilePreviewPane`（`motet-ui/ai`，含 tab 语义、hover 才显现的关闭按钮、查看器与 `--mt-*` 样式），tab 状态、宽度拖拽、显示/隐藏的 header 图标与分屏布局仍由 [components/chat.tsx](components/chat.tsx) 持有，纯的 `openTab` / `closeTab` 在 [lib/file-preview.ts](lib/file-preview.ts)；库通过 `onOpenAttachment` / `onOpenFile` 上报点击，图片缩略图仍用库内 lightbox。桌面侧栏在页面流内，移动端复用同一元素作为库 `SlideOverDrawer`（`side="left"` / `hideHeader` / `backdropClassName`）的内容，portal、焦点陷阱、Escape 与关闭遮罩都归库，app 只留 `sidebarOpen` 状态。
 
 **流式链路**：
 ```

@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatSummary } from '@/lib/history'
 import { MAX_FILE_BYTES } from '@/lib/attachments'
 import { Chat } from './chat'
 
-const { fetchMock, sendMessageMock } = vi.hoisted(() => ({ fetchMock: vi.fn(), sendMessageMock: vi.fn() }))
+const { fetchMock, sendMessageMock, messagesMock } = vi.hoisted(() => ({
+  fetchMock: vi.fn(),
+  sendMessageMock: vi.fn(),
+  messagesMock: { current: [] as unknown[] },
+}))
 
 vi.mock('@ai-sdk/react', () => ({
   useChat: () => ({
-    messages: [],
+    messages: messagesMock.current,
     sendMessage: sendMessageMock,
     setMessages: vi.fn(),
     status: 'ready',
@@ -31,6 +35,7 @@ const response = (body: unknown) => ({ ok: true, json: async () => body }) as Re
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
+  messagesMock.current = []
   fetchMock.mockReset()
   sendMessageMock.mockReset()
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -268,6 +273,81 @@ describe('Chat URL state', () => {
   })
 })
 
+describe('File preview panel', () => {
+  it('opens composer attachments as tabs and closes them', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, [
+      new File(['pdf'], 'report.pdf', { type: 'application/pdf' }),
+      new File(['hello'], 'notes.txt', { type: 'text/plain' }),
+    ])
+    await user.click(await screen.findByRole('button', { name: 'Open report.pdf' }))
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
+    expect(screen.getByRole('tabpanel').querySelector('iframe')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Open notes.txt' }))
+    expect(screen.getAllByRole('tab')).toHaveLength(2)
+    expect(screen.getByRole('tab', { name: 'notes.txt' })).toHaveAttribute('aria-selected', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Close notes.txt' }))
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
+
+    expect(screen.queryByRole('button', { name: 'Close preview panel' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Hide file preview' }))
+    expect(screen.queryByRole('tabpanel')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Show file preview' }))
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
+  })
+
+  it('resizes the pane with the separator, keyboard and pointer', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+
+    await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['pdf'], 'report.pdf', { type: 'application/pdf' }))
+    await user.click(await screen.findByRole('button', { name: 'Open report.pdf' }))
+
+    const separator = screen.getByRole('separator', { name: 'Resize file preview' })
+    expect(separator).toHaveAttribute('aria-orientation', 'vertical')
+    expect(separator).toHaveAttribute('aria-valuenow', '45')
+
+    fireEvent.keyDown(separator, { key: 'ArrowLeft' })
+    expect(separator).toHaveAttribute('aria-valuenow', '47')
+    fireEvent.keyDown(separator, { key: 'ArrowRight' })
+    expect(separator).toHaveAttribute('aria-valuenow', '45')
+
+    fireEvent.pointerDown(separator, { clientX: 1000, pointerId: 1 })
+    fireEvent.pointerMove(separator, { clientX: 900, pointerId: 1 })
+    fireEvent.pointerUp(separator, { clientX: 900, pointerId: 1 })
+    expect(separator).toHaveAttribute('aria-valuenow', '55')
+
+    await user.click(screen.getByRole('button', { name: 'Hide file preview' }))
+    expect(screen.queryByRole('separator')).toBeNull()
+  })
+
+  it('opens a file part from an earlier message', async () => {
+    const user = userEvent.setup()
+    messagesMock.current = [{
+      id: 'm1',
+      role: 'user',
+      parts: [{
+        type: 'file',
+        mediaType: 'application/pdf',
+        filename: 'report.pdf',
+        url: 'data:application/pdf;base64,AAAA',
+      }],
+    }]
+    render(<Chat />)
+
+    await user.click(screen.getByRole('button', { name: 'Open report.pdf' }))
+    expect(screen.getByRole('tab', { name: 'report.pdf' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel').querySelector('iframe')).toHaveAttribute('src', 'data:application/pdf;base64,AAAA')
+  })
+})
+
 describe('Chat attachments', () => {
   const notes = () => new File(['hello'], 'notes.txt', { type: 'text/plain' })
   const fileInput = (container: HTMLElement) => container.querySelector('input[type="file"]') as HTMLInputElement
@@ -298,7 +378,7 @@ describe('Chat attachments', () => {
 
     await user.upload(fileInput(container), new File(['x'], longName, { type: 'application/pdf' }))
     const label = await screen.findByText(longName)
-    expect(label.parentElement?.className).toContain('max-w-[240px]')
+    expect(container.querySelector('[data-mt-attachment-chip]')?.className).toContain('max-w-[240px]')
     expect(label).toHaveAttribute('title', longName)
     expect(screen.queryByText('1 B')).toBeNull()
     expect(screen.queryByText('application/pdf')).toBeNull()
