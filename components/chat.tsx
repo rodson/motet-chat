@@ -2,6 +2,7 @@
 
 import { useChat } from '@ai-sdk/react'
 import {
+  DefaultChatTransport,
   getToolName,
   isToolUIPart,
   lastAssistantMessageIsCompleteWithApprovalResponses,
@@ -22,7 +23,7 @@ import {
   type ComposerModes,
   type PlanStep,
 } from 'motet-ui'
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
 import { ChatLoading } from '@/components/chat-loading'
 import { BrandLogo } from '@/components/brand'
@@ -112,6 +113,13 @@ function describeInput(input: unknown): string {
 }
 
 export function Chat() {
+  // The SDK auto-resubmits after approvals and client-side tool outputs; a
+  // transport-level body reaches those requests too, unlike sendMessage's.
+  const chatBodyRef = useRef<() => object>(() => ({}))
+  const transport = useMemo(
+    () => new DefaultChatTransport({ body: () => chatBodyRef.current() }),
+    [],
+  )
   const {
     messages,
     sendMessage,
@@ -123,6 +131,7 @@ export function Chat() {
     clearError,
     error,
   } = useChat({
+    transport,
     // Approval responses and client-side tool outputs finish different turns:
     // either helper being satisfied is enough to resume the loop.
     sendAutomaticallyWhen: ({ messages }) =>
@@ -174,6 +183,14 @@ export function Chat() {
   const resizeDrag = useRef<{ startX: number; startWidth: number } | null>(null)
   const prevStatus = useRef(status)
   const { ref: thread, follow } = useStickyScroll<HTMLDivElement>({ deps: [messages, status, error] })
+
+  // Read at request time so a resumed turn sees the current chat and modes.
+  chatBodyRef.current = () => ({
+    chatId: chatIdRef.current,
+    model,
+    think: modes.think,
+    web: modes.web,
+  })
 
   useEffect(() => {
     setTheme(parseTheme(localStorage.getItem(STORAGE_KEY)))
@@ -370,10 +387,9 @@ export function Chat() {
       const res = await fetch(`/api/chats/${id}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('Could not delete conversation')
       if (chatIdRef.current === id) newChat()
-      else {
-        setSidebarOpen(false)
-        await refreshChats()
-      }
+      else setSidebarOpen(false)
+      // Both branches need a fresh list: newChat() only clears the thread.
+      await refreshChats()
     } catch (cause) {
       setHistoryError(cause instanceof Error ? cause.message : 'Could not delete conversation')
     }
@@ -411,7 +427,7 @@ export function Chat() {
     const message = attachments.length > 0
       ? { text, files: attachments.map((item) => item.part) }
       : { text }
-    void sendMessage(message, { body: { chatId, model, think: modes.think, web: modes.web } })
+    void sendMessage(message, { body: chatBodyRef.current() })
     follow(true)
     setInput('')
     attachmentsRef.current = []

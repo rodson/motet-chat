@@ -112,6 +112,32 @@ describe('Chat delete confirmation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('refreshes the sidebar after deleting the open conversation', async () => {
+    window.history.replaceState(null, '', `/?chat=${urlChatId}`)
+    let deleted = false
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
+      if (url === '/api/chats') return response(deleted ? history.filter((chat) => chat.id !== urlChatId) : history)
+      if (url === `/api/chats/${urlChatId}`) {
+        if (init?.method === 'DELETE') {
+          deleted = true
+          return response({ ok: true })
+        }
+        return response({ messages: [], workspace: [], plan: [] })
+      }
+      return response({})
+    })
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-current', 'true'))
+    await user.click(screen.getByRole('button', { name: 'Delete From URL' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chats').length).toBeGreaterThan(1))
+    expect(screen.queryByRole('button', { name: 'Delete From URL' })).toBeNull()
+  })
+
   it('opens the mobile history drawer as a library dialog and closes on Escape', async () => {
     const user = userEvent.setup()
     render(<Chat />)
@@ -975,5 +1001,46 @@ describe('Agent harness wiring', () => {
         body: { chatId: expect.any(String), model: 'deepseek-flash', think: true, web: false },
       }),
     )
+  })
+
+  it('keeps chatId and modes on the auto-continued request after an approval', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
+      if (url === '/api/chats') return response(history)
+      if (url === '/api/chat') return new Response('', { headers: { 'content-type': 'text/event-stream' } })
+      return response({})
+    })
+    const user = userEvent.setup()
+    render(<Chat />)
+    await screen.findByRole('button', { name: /DeepSeek Flash/ })
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}')
+
+    const first = sendMessageMock.mock.calls[0]?.[1] as {
+      body: { chatId: string; model: string; think: boolean; web: boolean }
+    }
+    const transport = (useChatOptionsMock.current as {
+      transport?: { sendMessages: (options: object) => Promise<unknown> }
+    } | undefined)?.transport
+    expect(transport).toBeDefined()
+
+    // The SDK's approval/client-tool auto-continuation calls makeRequest with
+    // no per-call body; only transport-level config reaches that POST.
+    await transport!.sendMessages({
+      trigger: 'submit-message',
+      chatId: 'sdk-chat-id',
+      messageId: undefined,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }],
+      abortSignal: undefined,
+    })
+
+    const call = fetchMock.mock.calls.find(([url]) => url === '/api/chat')
+    expect(call).toBeDefined()
+    const body = JSON.parse((call?.[1] as RequestInit).body as string)
+    expect(body).toMatchObject({
+      chatId: first.body.chatId,
+      model: 'deepseek-flash',
+      think: true,
+      web: false,
+    })
   })
 })
