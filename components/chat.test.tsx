@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -382,6 +384,80 @@ describe('File preview panel', () => {
     await user.click(screen.getByRole('button', { name: 'Open report.pdf' }))
     expect(screen.getByRole('tab', { name: 'report.pdf' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel')).toContainElement(screen.getByTestId('pdf-body'))
+  })
+})
+
+describe('Chat loading and welcome', () => {
+  const deferredChat = () => {
+    let resolveChat: ((value: Response) => void) | undefined
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
+      if (url === '/api/chats') return response(history)
+      if (url === `/api/chats/${urlChatId}`) {
+        return new Promise<Response>((resolve) => { resolveChat = resolve })
+      }
+      return response({})
+    })
+    return { resolve: (value: Response) => resolveChat?.(value) }
+  }
+
+  it('shows a loading placeholder instead of the welcome while restoring a URL chat', async () => {
+    window.history.replaceState(null, '', `/?chat=${urlChatId}`)
+    const chat = deferredChat()
+    render(<Chat />)
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Loading conversation…'))
+    expect(screen.queryByText('How can I help you today?')).toBeNull()
+
+    chat.resolve(response({ messages: [] }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    // A restored conversation is not a new chat, even when it has no messages.
+    expect(screen.queryByText('How can I help you today?')).toBeNull()
+    expect(screen.getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('prerenders a new chat without any loading placeholder', () => {
+    const html = renderToStaticMarkup(createElement(Chat))
+    expect(html).not.toContain('Loading conversation…')
+    expect(html).not.toContain('role="status"')
+  })
+
+  it('shows the animated welcome after hydration on a new chat', async () => {
+    render(<Chat />)
+
+    const heading = await screen.findByText('How can I help you today?')
+    expect(heading.closest('.motet-chat-welcome')?.className).toContain('motet-animate-fade-in')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('keeps the thread visible without a loader while switching from the sidebar', async () => {
+    const user = userEvent.setup()
+    const chat = deferredChat()
+    render(<Chat />)
+    await screen.findByText('From URL')
+
+    await user.click(screen.getByRole('button', { name: 'From URL' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === `/api/chats/${urlChatId}`)).toBe(true))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByText('How can I help you today?')).toBeNull()
+
+    chat.resolve(response({ messages: [] }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-current', 'true'))
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('does not show the loader on browser back/forward between conversations', async () => {
+    const chat = deferredChat()
+    render(<Chat />)
+    await screen.findByText('From URL')
+
+    window.history.replaceState(null, '', `/?chat=${urlChatId}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === `/api/chats/${urlChatId}`)).toBe(true))
+    expect(screen.queryByRole('status')).toBeNull()
+
+    chat.resolve(response({ messages: [] }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-current', 'true'))
   })
 })
 

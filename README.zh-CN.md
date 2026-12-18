@@ -41,7 +41,7 @@ Kimi 和千问走国内端点（`https://api.moonshot.cn/v1`、`https://dashscop
 2. 用 [MotetProvider](components/chat.tsx) 包住页面（等价于 `<div className="motet" data-mt-theme="obsidian">`）。所有 `--mt-*` 设计令牌和 `.motet` 作用域样式只在它内部生效。
 3. 聊天组件从 `motet-ui` 引入：`ChatMessage`、`PromptComposer`、`FilePreviewPane`、`SlideOverDrawer` 和 `useStickyScroll`。`ChatMessage` 不接受一整段字符串，它接受 `parts`；当前本地构建有四种 part：`text`（assistant 文本默认走库内置 Markdown）、`process`（由 `ProcessTimeline` 渲染）、`sources`（带 favicon、标题与域名的可交互「N sources」浮层）和 `file`（与 composer 相同的带边框附件 chip：彩色类型图标 + 截断文件名；本地 `data:image/*` 显示缩略图，远程 URL 不加载）。用户消息里同一个气泡上方是图片缩略图一行，下面是带共享文件类型图标与主色文件名的淡底圆角 chip 引用，与文字一起流式换行。`PromptComposer` 用 `modes` / `disabledModes` / `models` / `model` / `onModelChange` 这些声明式 props 自己渲染两个模式 chip 和库的 `ModelSelector`，也用 `attachments` / `onAttach` / `onRemoveAttachment` / `accept` 自己渲染回形针按钮、隐藏的 `<input type="file" multiple>`、附件条与移除按钮（宿主只提供 `ComposerAttachment[]`）；`toolbar` 插槽仍保留为逃生口，本项目不再使用。
 
-库内置的 Markdown renderer 负责回答正文，围栏代码块交给 `CodeBlock`；app 不再带 `react-markdown` / `remark-gfm` / `@tailwindcss/typography`，也不再用 `renderText` 插槽。思考步骤正文退回纯文本，链接不再自动开新标签，图片被丢弃。[app/globals.css](app/globals.css) 只留两条 `@import` 和欢迎页的微光。
+库内置的 Markdown renderer 负责回答正文，围栏代码块交给 `CodeBlock`；app 不再带 `react-markdown` / `remark-gfm` / `@tailwindcss/typography`，也不再用 `renderText` 插槽。思考步骤正文退回纯文本，链接不再自动开新标签，图片被丢弃。[app/globals.css](app/globals.css) 只留两条 `@import`、欢迎页的微光及其入场动画。
 
 `useChat` 的 `UIMessage` 也是「parts 数组」，所以只需要一个映射函数就能接上：[lib/chat.ts](lib/chat.ts) 把库 `motet-ui/ai-sdk` 的 `toMotetParts()` 适配器与本 app 的内容规则绑定，把一轮消息转成 `ChatMessagePart[]`。思考过或调用过工具的 assistant 回合变成一个 `process` part（每个 reasoning 和工具 part 各是一个步骤，中间文本是 `note` 步骤），后面跟着回答。
 
@@ -96,7 +96,7 @@ GET /api/chats → 侧栏列表 → GET /api/chats/[id] → setMessages() → �
 - [app/api/chat/route.ts](app/api/chat/route.ts) 校验 `chatId`（客户端 `crypto.randomUUID()` 生成），传 `originalMessages` 开启持久化模式，并在 `onEnd` 落库——用户按 Stop 时也会保存。会话在第一次回复时隐式产生，没有单独的创建接口。
 - `GET /api/chats` 返回不含消息正文的摘要，`GET /api/chats/[id]` 返回一条完整会话，`DELETE /api/chats/[id]` 删除它。损坏的行会被跳过，不会让整个列表崩掉。
 - [components/chat-history.tsx](components/chat-history.tsx) 渲染侧栏；[components/chat.tsx](components/chat.tsx) 保持单个 `useChat` 实例，用 `stop()` + `setMessages()` 切换会话，流结束后刷新列表。下一次 `sendMessage` 会把恢复出的历史一起发出去，模型因此能看到之前的对话。
-- 当前会话写在 `?chat=<id>` 里（客户端 `crypto.randomUUID()` 的 UUID v4）。切换会话或首次发送时 push 带 id 的 URL，新建会话清掉参数；刷新和浏览器前进/后退时 [components/chat.tsx](components/chat.tsx) 通过 `GET /api/chats/[id]` 恢复对应会话，id 无效或会话已删除时退回 `/`。纯函数 `chatIdFromSearch` / `chatUrl` 在 [lib/chat-session.ts](lib/chat-session.ts)，用原生 `history.pushState` / `replaceState` 保持 `/` 静态预渲染（不需要 `useSearchParams` 或 Suspense 边界）。
+- 当前会话写在 `?chat=<id>` 里（客户端 `crypto.randomUUID()` 的 UUID v4）。切换会话或首次发送时 push 带 id 的 URL，新建会话清掉参数；刷新和浏览器前进/后退时 [components/chat.tsx](components/chat.tsx) 通过 `GET /api/chats/[id]` 恢复对应会话，id 无效或会话已删除时退回 `/`。纯函数 `chatIdFromSearch` / `chatUrl` 在 [lib/chat-session.ts](lib/chat-session.ts)，用原生 `history.pushState` / `replaceState` 保持 `/` 静态预渲染（不需要 `useSearchParams` 或 Suspense 边界）。预渲染看不到 query，所以首帧与 hydration 后的对话区都先留空；首帧 URL 带 chat id 时才显示无底色、无边框的 `ChatLoading`（`role="status"` + 旋转 `Loader2` + 库 `motet-text-shimmer`）直到请求结束；从侧栏或浏览器前进/后退切换会话时保留当前消息、不显示 loading，也不闪欢迎语，历史页不会闪出新对话提示，新对话也不会有 loading。新建对话直接挂载带库 `motet-animate-fade-in`、微光淡入与标题/副标题轻微错峰动画的 `ChatWelcome`。
 - 桌面端侧栏在页面流内；移动端把同一个元素放进库的 `SlideOverDrawer`，用 `side="left"`、`hideHeader`、`backdropClassName` 和面板的 `className` 让遮罩与面板在 `md` 断点一起隐藏。`title="Conversation history"` 是对话框的无障碍名称；portal、主题继承、焦点陷阱、Escape 与点遮罩关闭都由库提供，app 不再自己写浮层逻辑。
 
 ## 想扩展成真正的 agent

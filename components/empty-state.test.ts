@@ -6,6 +6,10 @@ import { ChatWelcome } from './empty-state'
 const html = renderToStaticMarkup(createElement(ChatWelcome))
 
 describe('ChatWelcome', () => {
+  it('fades in when a new conversation mounts', () => {
+    expect(html).toContain('motet-animate-fade-in')
+  })
+
   it('renders the welcome heading and subtitle', () => {
     expect(html).toContain('<h2')
     expect(html).toContain('How can I help you today?')

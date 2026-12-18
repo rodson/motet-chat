@@ -21,4 +21,28 @@
   filter: blur(40px);
   pointer-events: none;
   z-index: -1;
+  animation: motet-chat-glow-in 0.6s ease-out both;
+}
+
+/* The welcome mark fades in through the library's `motet-animate-fade-in`;
+   this only brings its glow up a little later so the entrance stays quiet. */
+@keyframes motet-chat-glow-in {
+  from { opacity: 0; }
+  to { opacity: 0.04; }
+}
+
+/* The heading and subtitle rise just after the block itself, matching the
+   library's 150–200ms motion scale. */
+.motet-chat-welcome > div,
+.motet-chat-welcome > p {
+  animation: motet-chat-rise 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.motet-chat-welcome > p {
+  animation-delay: 0.08s;
+}
+
+@keyframes motet-chat-rise {
+  from { opacity: 0; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
 }

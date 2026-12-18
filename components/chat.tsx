@@ -13,6 +13,7 @@ import {
 } from 'motet-ui'
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
+import { ChatLoading } from '@/components/chat-loading'
 import { BrandLogo } from '@/components/brand'
 import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
@@ -42,6 +43,13 @@ export function Chat() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  // The server prerenders a neutral placeholder: hydration decides whether to
+  // show the welcome (new chat) or keep a loader while a chat id is restored.
+  const [hydrated, setHydrated] = useState(false)
+  // `restoring` is the first URL restore (loader replaces the empty thread);
+  // `switching` keeps the current thread visible while another chat loads.
+  const [restoring, setRestoring] = useState(false)
+  const [switching, setSwitching] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [previewTabs, setPreviewTabs] = useState<PreviewFile[]>([])
@@ -144,8 +152,11 @@ export function Chat() {
     setSidebarOpen(false)
   }
 
-  const restore = async (id: string, fromUrl = false) => {
+  const restore = async (id: string, fromUrl = false, showLoading = false) => {
     stop()
+    // Only a refresh/first paint has no thread to keep while the fetch runs.
+    if (showLoading) setRestoring(true)
+    else setSwitching(true)
     try {
       const res = await fetch(`/api/chats/${id}`)
       if (!res.ok) throw new Error('Could not load conversation')
@@ -165,6 +176,8 @@ export function Chat() {
       // A stale or deleted id in the address bar should not come back on refresh.
       if (fromUrl) syncUrl(null, true)
     } finally {
+      if (showLoading) setRestoring(false)
+      else setSwitching(false)
       setSidebarOpen(false)
     }
   }
@@ -248,6 +261,7 @@ export function Chat() {
 
   // On refresh and on back/forward the address bar drives which conversation is open.
   const urlSyncRef = useRef<() => void>(() => {})
+  const firstUrlSync = useRef(true)
   urlSyncRef.current = () => {
     const id = chatIdFromSearch(window.location.search)
     const canonical = chatUrl(window.location.search, id, window.location.pathname)
@@ -255,13 +269,15 @@ export function Chat() {
       window.history.replaceState(null, '', canonical)
     }
     if (id === chatIdRef.current) return
-    if (id) void restore(id, true)
+    if (id) void restore(id, true, firstUrlSync.current)
     else newChat()
   }
 
   useEffect(() => {
     const onPopState = () => urlSyncRef.current()
+    setHydrated(true)
     onPopState()
+    firstUrlSync.current = false
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
@@ -373,31 +389,39 @@ export function Chat() {
 
             <div ref={thread} className="flex-1 overflow-y-auto">
               <div className="mx-auto flex min-h-full max-w-2xl flex-col gap-6 px-4 py-8">
-                {messages.length === 0 && (
+                {!hydrated ? null : restoring ? (
                   <div className="flex flex-1 items-center justify-center">
-                    <ChatWelcome />
+                    <ChatLoading />
                   </div>
+                ) : (
+                  <>
+                    {messages.length === 0 && !activeId && !switching && (
+                      <div className="flex flex-1 items-center justify-center">
+                        <ChatWelcome />
+                      </div>
+                    )}
+                    {messages.map((message) => (
+                      <div key={message.id} className="flex flex-col gap-3">
+                        <ChatMessage
+                          id={message.id}
+                          role={message.role === 'user' ? 'user' : 'assistant'}
+                          parts={toMotetParts(message)}
+                          streaming={busy && message.role === 'assistant' && message.id === lastId}
+                          processLabels={{ formatDone: formatDoneLabel }}
+                          onOpenFile={(part) => {
+                            if (!part.url) return
+                            openPreview({
+                              id: part.url,
+                              name: part.filename ?? part.mediaType,
+                              mediaType: part.mediaType,
+                              url: part.url,
+                            })
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </>
                 )}
-                {messages.map((message) => (
-                  <div key={message.id} className="flex flex-col gap-3">
-                    <ChatMessage
-                      id={message.id}
-                      role={message.role === 'user' ? 'user' : 'assistant'}
-                      parts={toMotetParts(message)}
-                      streaming={busy && message.role === 'assistant' && message.id === lastId}
-                      processLabels={{ formatDone: formatDoneLabel }}
-                      onOpenFile={(part) => {
-                        if (!part.url) return
-                        openPreview({
-                          id: part.url,
-                          name: part.filename ?? part.mediaType,
-                          mediaType: part.mediaType,
-                          url: part.url,
-                        })
-                      }}
-                    />
-                  </div>
-                ))}
                 {(modelsError || availability?.available.length === 0) && (
                   <p role="alert" className="text-sm text-[var(--mt-status-danger)]">
                     {modelsError ?? 'No model API key is configured. Add one to .env.local and restart the server.'}
