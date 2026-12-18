@@ -167,6 +167,34 @@ describe('finalizeMessages', () => {
       { type: 'text', text: 'partial', state: 'done' },
     ])
   })
+
+  it('finalizeMessages still drops approval-requested parts', () => {
+    const messages: UIMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: 'Let me write', state: 'streaming' },
+          {
+            type: 'tool-writeFile', toolCallId: 'c1', state: 'approval-requested',
+            input: { path: 'a.md', content: 'x' }, approval: { id: 'ap1' },
+          } as never,
+          {
+            type: 'tool-writeFile', toolCallId: 'c2', state: 'approval-responded',
+            input: { path: 'a.md', content: 'x' }, approval: { id: 'ap2', approved: true },
+          } as never,
+          { type: 'text', text: 'partial', state: 'streaming' },
+        ],
+      },
+    ]
+
+    // A suspended approval is not committed history: refresh resumes from the
+    // last submitted state instead of replaying a half-approved tool call.
+    expect(finalizeMessages(messages)[0].parts).toEqual([
+      { type: 'reasoning', text: 'Let me write', state: 'done' },
+      { type: 'text', text: 'partial', state: 'done' },
+    ])
+  })
 })
 
 describe('groupChatsByDate', () => {

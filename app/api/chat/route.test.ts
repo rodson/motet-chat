@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UIMessage } from 'ai'
+import { consumeStream, type UIMessage } from 'ai'
 import { providerOptionsFor } from '../../../lib/providers'
+import { TOOL_REGISTRATIONS } from '../../../lib/agent/tools'
 
 const { streamText, captured } = vi.hoisted(() => ({
   streamText: vi.fn(),
@@ -10,8 +11,23 @@ const { streamText, captured } = vi.hoisted(() => ({
     onEnd: (event: { messages: UIMessage[] }) => void
     generateMessageId?: () => string
     messageMetadata?: (options: { part: { type: string } }) => unknown
+    consumeSseStream?: (options: { stream: ReadableStream<string> }) => PromiseLike<void> | void
   }>,
 }))
+
+interface StreamOptions {
+  model?: unknown
+  system: string
+  tools?: Record<string, { execute?: unknown }>
+  stopWhen?: unknown
+  timeout?: Record<string, unknown>
+  abortSignal?: AbortSignal
+  toolCallConcurrency?: number
+  prepareStep?: unknown
+  toolApproval?: (options: { toolCall: { toolName: string; input: unknown } }) => string
+  experimental_toolApprovalSecret?: string
+  providerOptions?: unknown
+}
 
 vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>()
@@ -66,6 +82,8 @@ clientHistory[1]!.parts[0] = { ...(clientHistory[1]!.parts[0] as object), provid
 
 const sentMessages = (call = 0) =>
   (streamText.mock.calls[call]?.[0] as { messages: unknown[] }).messages
+const streamOptions = (call = 0) => streamText.mock.calls[call]?.[0] as StreamOptions
+const WORKSPACE_TOOLS = ['askUser', 'editFile', 'grepFiles', 'listFiles', 'readFile', 'updatePlan', 'writeFile']
 
 let route: typeof import('./route')
 let store: typeof import('../../../lib/history-store')
@@ -151,9 +169,9 @@ describe('POST /api/chat persistence', () => {
 
     expect(captured[0].originalMessages).toEqual(messages)
     expect(typeof captured[0].onEnd).toBe('function')
-    const options = streamText.mock.calls[0]?.[0] as { tools?: { webSearch?: { execute?: unknown } }; stopWhen?: unknown }
+    const options = streamOptions()
     expect(typeof options.tools?.webSearch?.execute).toBe('function')
-    expect(typeof options.stopWhen).toBe('function')
+    expect(Array.isArray(options.stopWhen)).toBe(true)
   })
 
   it('rejects a web turn without a Tavily key', async () => {
@@ -206,10 +224,10 @@ describe('POST /api/chat persistence', () => {
 
     expect(res.status).toBe(200)
     expect(streamText).toHaveBeenCalledTimes(1)
-    const options = streamText.mock.calls[0]?.[0] as { model?: unknown; providerOptions?: unknown; tools?: unknown }
+    const options = streamOptions()
     expect(options.model).toBeDefined()
     expect(options.providerOptions).toEqual(providerOptionsFor('kimi-k3', true))
-    expect(options.tools).toBeUndefined()
+    expect(Object.keys(options.tools ?? {}).sort()).toEqual(WORKSPACE_TOOLS)
     expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'kimi-k3' })
   })
 
@@ -226,13 +244,221 @@ describe('POST /api/chat persistence', () => {
     expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'kimi-k3' })
   })
 
-  it('keeps no tools when web is off', async () => {
+  it('keeps webSearch out of tools when web is off', async () => {
     vi.stubEnv('MOONSHOT_API_KEY', 'sk-test')
     await route.POST(post({ chatId, messages, model: 'kimi-k3' }))
 
-    const options = streamText.mock.calls[0]?.[0] as { tools?: unknown; stopWhen?: unknown }
-    expect(options.tools).toBeUndefined()
-    expect(options.stopWhen).toBeUndefined()
+    const options = streamOptions()
+    expect(Object.keys(options.tools ?? {}).sort()).toEqual(WORKSPACE_TOOLS)
+    expect(options.tools).not.toHaveProperty('webSearch')
+    expect(options.system).not.toContain('- webSearch(')
+    expect(options.system).toContain('- listFiles():')
+    expect(options.system).toContain('<capabilities>')
+  })
+
+  it('attaches active tools and generated capabilities with a Tavily key', async () => {
+    const res = await route.POST(post({ chatId, messages, web: true }))
+
+    expect(res.status).toBe(200)
+    const options = streamOptions()
+    expect(Object.keys(options.tools ?? {}).sort()).toEqual(
+      [...WORKSPACE_TOOLS, 'webSearch'].sort(),
+    )
+    expect(typeof options.tools?.webSearch?.execute).toBe('function')
+    for (const registration of TOOL_REGISTRATIONS) {
+      expect(options.system).toContain(registration.capability)
+    }
+  })
+
+  it('sets stopWhen as an array with two conditions', async () => {
+    await route.POST(post({ chatId, messages }))
+
+    const stopWhen = streamOptions().stopWhen as Array<(options: { steps: unknown[] }) => boolean>
+    expect(Array.isArray(stopWhen)).toBe(true)
+    expect(stopWhen).toHaveLength(2)
+    expect(stopWhen[0]?.({ steps: [] })).toBe(false)
+    expect(stopWhen[0]?.({ steps: Array.from({ length: 20 }, () => ({})) })).toBe(true)
+    const { budgetExceeded } = await import('../../../lib/agent/loop')
+    expect(stopWhen[1]).toBe(budgetExceeded)
+  })
+
+  it('sets timeout abortSignal toolCallConcurrency and prepareStep', async () => {
+    const request = post({ chatId, messages })
+    await route.POST(request)
+
+    const options = streamOptions()
+    expect(options.timeout).toMatchObject({
+      totalMs: expect.any(Number),
+      stepMs: expect.any(Number),
+      toolMs: expect.any(Number),
+      tools: { webSearchMs: expect.any(Number) },
+    })
+    expect(options.abortSignal).toBe(request.signal)
+    expect(options.toolCallConcurrency).toBe(1)
+    const { prepareAgentStep } = await import('../../../lib/agent/loop')
+    expect(options.prepareStep).toBe(prepareAgentStep)
+  })
+
+  it('sets toolApproval and the approval secret', async () => {
+    vi.stubEnv('AGENT_APPROVAL_SECRET', 'approval-secret')
+    await route.POST(post({ chatId, messages, web: true }))
+
+    const options = streamOptions()
+    expect(options.experimental_toolApprovalSecret).toBe('approval-secret')
+    expect(typeof options.toolApproval).toBe('function')
+    expect(options.toolApproval?.({ toolCall: { toolName: 'writeFile', input: { path: 'notes/a.md' } } })).toBe('user-approval')
+    expect(options.toolApproval?.({ toolCall: { toolName: 'listFiles', input: {} } })).toBe('approved')
+    expect(options.toolApproval?.({ toolCall: { toolName: 'writeFile', input: { path: '../outside' } } })).toBe('denied')
+  })
+
+  it('sets consumeSseStream', async () => {
+    await route.POST(post({ chatId, messages }))
+
+    expect(captured[0].consumeSseStream).toBe(consumeStream)
+  })
+
+  it('copies uploaded file parts into the workspace', async () => {
+    const withFile: UIMessage[] = [
+      {
+        id: 'u2',
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'look at this' },
+          {
+            type: 'file',
+            mediaType: 'text/plain',
+            filename: 'notes.txt',
+            url: `data:text/plain;base64,${Buffer.from('hello').toString('base64')}`,
+          },
+        ],
+      },
+    ]
+    const res = await route.POST(post({ chatId, messages: withFile }))
+
+    expect(res.status).toBe(200)
+    const { readWorkspaceFile } = await import('../../../lib/agent/workspace')
+    expect(readWorkspaceFile(chatId, 'attachments/notes.txt')).toMatchObject({
+      content: 'hello', mediaType: 'text/plain', version: 1,
+    })
+    const { getDb } = await import('../../../lib/db')
+    const snapshot = getDb()
+      .prepare('SELECT prompt_id, files_json FROM workspace_snapshots WHERE chat_id = ?')
+      .get(chatId) as { prompt_id: string; files_json: string }
+    expect(snapshot.prompt_id).toBe('u2')
+    expect(snapshot.files_json).toContain('attachments/notes.txt')
+  })
+
+  it('snapshots at turn start and saves run state on onEnd', async () => {
+    await route.POST(post({ chatId, messages }))
+
+    const { getDb } = await import('../../../lib/db')
+    const snapshot = getDb()
+      .prepare('SELECT prompt_id, files_json FROM workspace_snapshots WHERE chat_id = ?')
+      .get(chatId) as { prompt_id: string; files_json: string }
+    expect(snapshot).toMatchObject({ prompt_id: 'u1', files_json: '[]' })
+
+    const { readRun } = await import('../../../lib/agent/run')
+    const withSteps: UIMessage[] = [
+      ...messages,
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [{ type: 'step-start' }, { type: 'step-start' }, { type: 'text', text: 'Hello' }],
+      },
+    ]
+    captured[0].onEnd({ messages: withSteps })
+    expect(readRun(chatId)).toEqual({ status: 'idle', stepCount: 2 })
+  })
+
+  it('does not snapshot an approval / askUser continuation POST', async () => {
+    await route.POST(post({ chatId, messages }))
+    const { getDb } = await import('../../../lib/db')
+    const snapshots = () => getDb()
+      .prepare('SELECT prompt_id FROM workspace_snapshots WHERE chat_id = ?')
+      .all(chatId) as Array<{ prompt_id: string }>
+    expect(snapshots()).toEqual([{ prompt_id: 'u1' }])
+
+    const continuation: UIMessage[] = [
+      ...messages,
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-writeFile', toolCallId: 'c1', state: 'approval-responded',
+            input: { path: 'notes/a.md', content: 'hello' },
+            approval: { id: 'ap1', approved: true },
+          },
+        ],
+      } as unknown as UIMessage,
+    ]
+    const res = await route.POST(post({ chatId, messages: continuation }))
+    expect(res.status).toBe(200)
+    expect(snapshots()).toEqual([{ prompt_id: 'u1' }])
+  })
+
+  it('keeps messageMetadata onEnd and missing-key 400 unchanged', async () => {
+    await route.POST(post({ chatId, messages }))
+
+    expect(captured[0].messageMetadata?.({ part: { type: 'start' } })).toEqual({ modelId: 'deepseek-flash' })
+    expect(captured[0].messageMetadata?.({ part: { type: 'finish' } })).toEqual({ durationSeconds: expect.any(Number) })
+    expect(captured[0].messageMetadata?.({ part: { type: 'text-delta' } })).toBeUndefined()
+    captured[0].onEnd({ messages: finalMessages })
+    expect(store.getChat(chatId)).toEqual({ id: chatId, title: 'Hi', messages: finalMessages })
+
+    vi.stubEnv('TAVILY_API_KEY', undefined)
+    const res = await route.POST(post({ chatId, messages, web: true }))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({
+      error: 'TAVILY_API_KEY is not set. Add it to .env.local and restart the dev server.',
+    })
+  })
+
+  it('records an always-allow grant only after verifying the approval signature', async () => {
+    vi.stubEnv('AGENT_APPROVAL_SECRET', 'approval-secret')
+    const { signToolApproval } = await import('ai/internal')
+    const { listGrants } = await import('../../../lib/agent/run')
+    const input = { path: 'notes/a.md', content: 'hello' }
+    const signature = await signToolApproval({
+      secret: 'approval-secret', approvalId: 'ap1', toolCallId: 'c1', toolName: 'writeFile', input,
+    })
+    const approved = (reason: string, sig: string): UIMessage[] => [
+      ...messages,
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-writeFile', toolCallId: 'c1', state: 'approval-responded', input,
+            approval: { id: 'ap1', approved: true, reason, signature: sig },
+          },
+        ],
+      } as unknown as UIMessage,
+    ]
+
+    expect((await route.POST(post({ chatId, messages: approved('Always allow', signature) }))).status).toBe(200)
+    expect(listGrants(chatId)).toEqual([
+      { chatId, tool: 'writeFile', specifier: 'notes/a.md', scope: 'session' },
+    ])
+
+    const forged = 'a1e5f3a2-1c4d-4f6a-9b0e-2d7c8a1f3e46'
+    expect((await route.POST(post({ chatId: forged, messages: approved('Always allow', 'bad-signature') }))).status).toBe(200)
+    expect(listGrants(forged)).toEqual([])
+    const otherInputSignature = await signToolApproval({
+      secret: 'approval-secret', approvalId: 'ap1', toolCallId: 'c1', toolName: 'writeFile',
+      input: { path: 'notes/other.md', content: 'hello' },
+    })
+    expect((await route.POST(post({ chatId: forged, messages: approved('Always allow', otherInputSignature) }))).status).toBe(200)
+    expect(listGrants(forged)).toEqual([])
+    expect((await route.POST(post({ chatId: forged, messages: approved('Approve', signature) }))).status).toBe(200)
+    expect(listGrants(forged)).toEqual([])
+
+    // No secret means no HMAC signature to verify: approvals still work, but
+    // no session-wide grant is derived.
+    const unsignedChat = 'c2e5f3a2-1c4d-4f6a-9b0e-2d7c8a1f3e47'
+    vi.stubEnv('AGENT_APPROVAL_SECRET', undefined)
+    expect((await route.POST(post({ chatId: unsignedChat, messages: approved('Always allow', signature) }))).status).toBe(200)
+    expect(listGrants(unsignedChat)).toEqual([])
   })
 
   it('stamps an Anthropic model when its key is configured', async () => {

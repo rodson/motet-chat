@@ -1,15 +1,26 @@
 'use client'
 
 import { useChat } from '@ai-sdk/react'
+import {
+  getToolName,
+  isToolUIPart,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  type UIMessage,
+} from 'ai'
 import { PanelRightClose, PanelRightOpen } from 'lucide-react'
 import {
+  Button,
   ChatMessage,
   FilePreviewPane,
+  Modal,
   MotetProvider,
   PromptComposer,
   SlideOverDrawer,
   useStickyScroll,
+  type ArtifactFile,
   type ComposerModes,
+  type PlanStep,
 } from 'motet-ui'
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChatWelcome } from '@/components/empty-state'
@@ -19,14 +30,105 @@ import { ChatHistory } from './chat-history'
 import { DeleteChatDialog } from './delete-chat-dialog'
 import { renderHostPreview } from './office-preview'
 import { formatDoneLabel, MODELS, toMotetParts } from '@/lib/chat'
-import { ACCEPT, addAttachments, type PendingAttachment } from '@/lib/attachments'
+import { ACCEPT, addAttachments, MAX_FILE_BYTES, MAX_FILES, type PendingAttachment } from '@/lib/attachments'
 import { closeTab, DEFAULT_PREVIEW_WIDTH, MAX_PREVIEW_WIDTH, MIN_PREVIEW_WIDTH, clampPreviewWidth, openTab, type PreviewFile } from '@/lib/file-preview'
+import type { WorkspaceSummary } from '@/lib/agent/workspace'
 import { canDeleteChat, chatIdFromSearch, chatUrl, clampWebMode, isModelEnabled, selectModel, shouldRefreshHistory, shouldRestoreChat } from '@/lib/chat-session'
 import type { ChatSummary, StoredChat } from '@/lib/history'
 import { nextTheme, parseTheme, STORAGE_KEY, type MotetTheme } from '@/lib/theme'
 
+/** Restore summaries and artifact ids are normalized workspace-relative paths. */
+const workspaceRoute = (chatId: string, path: string) => `/api/workspaces/${chatId}/files/${encodeURI(path)}`
+
+/** Chunked so a bounded 10 MB file never becomes a spread-arguments overflow. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  }
+  return btoa(binary)
+}
+
+/** Fetches bounded workspace bytes and turns them into a local data URL. */
+async function readWorkspaceDataUrl(chatId: string, path: string, mediaType: string) {
+  const res = await fetch(workspaceRoute(chatId, path))
+  if (!res.ok) throw new Error('Could not load the workspace file.')
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('The workspace file is too large to preview.')
+  const type = res.headers?.get?.('content-type') || mediaType || 'application/octet-stream'
+  return { mediaType: type, url: `data:${type};base64,${toBase64(bytes)}` }
+}
+
+interface ApprovalRequest {
+  id: string
+  tool: string
+  input: unknown
+}
+
+interface PendingQuestion {
+  toolCallId: string
+  question: string
+}
+
+/** The last assistant turn is the only one that can wait for a decision. */
+function lastAssistant(messages: UIMessage[]): UIMessage | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index].role === 'assistant') return messages[index]
+  }
+  return undefined
+}
+
+function approvalQueue(messages: UIMessage[]): ApprovalRequest[] {
+  const requests: ApprovalRequest[] = []
+  for (const part of lastAssistant(messages)?.parts ?? []) {
+    if (!isToolUIPart(part) || part.state !== 'approval-requested') continue
+    const id = part.approval?.id
+    if (typeof id === 'string' && id) requests.push({ id, tool: getToolName(part), input: part.input })
+  }
+  return requests
+}
+
+/** `askUser` has no server execute; its input-available part is the question. */
+function questionQueue(messages: UIMessage[]): PendingQuestion[] {
+  const questions: PendingQuestion[] = []
+  for (const part of lastAssistant(messages)?.parts ?? []) {
+    if (!isToolUIPart(part) || part.state !== 'input-available') continue
+    if (getToolName(part) !== 'askUser') continue
+    const question = (part.input as { question?: unknown } | undefined)?.question
+    if (typeof question === 'string' && question.trim()) {
+      questions.push({ toolCallId: part.toolCallId, question })
+    }
+  }
+  return questions
+}
+
+/** A short, bounded view of the tool input; never rendered as HTML. */
+function describeInput(input: unknown): string {
+  try {
+    return JSON.stringify(input, null, 2).slice(0, 600)
+  } catch {
+    return ''
+  }
+}
+
 export function Chat() {
-  const { messages, sendMessage, setMessages, status, stop, clearError, error } = useChat()
+  const {
+    messages,
+    sendMessage,
+    setMessages,
+    addToolApprovalResponse,
+    addToolOutput,
+    status,
+    stop,
+    clearError,
+    error,
+  } = useChat({
+    // Approval responses and client-side tool outputs finish different turns:
+    // either helper being satisfied is enough to resume the loop.
+    sendAutomaticallyWhen: ({ messages }) =>
+      lastAssistantMessageIsCompleteWithApprovalResponses({ messages }) ||
+      lastAssistantMessageIsCompleteWithToolCalls({ messages }),
+  })
   const [input, setInput] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
@@ -56,6 +158,11 @@ export function Chat() {
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null)
   const [previewOpen, setPreviewOpen] = useState(true)
   const [previewWidth, setPreviewWidth] = useState(DEFAULT_PREVIEW_WIDTH)
+  // A handled decision disappears immediately, before useChat replaces the part.
+  const [handledApprovals, setHandledApprovals] = useState<string[]>([])
+  const [handledQuestions, setHandledQuestions] = useState<string[]>([])
+  const [answer, setAnswer] = useState('')
+  const [artifactError, setArtifactError] = useState<string | null>(null)
   // null means a new-conversation draft: the id appears on the first send.
   const chatIdRef = useRef<string | null>(null)
   // FileReader is async, so keep the latest pending list in a ref and serialize
@@ -138,6 +245,52 @@ export function Chat() {
   const busy = status === 'submitted' || status === 'streaming'
   const canSubmit = isModelEnabled(model, availability?.available ?? null)
   const lastId = messages.at(-1)?.id
+  const approval = approvalQueue(messages).find((item) => !handledApprovals.includes(item.id))
+  const question = questionQueue(messages).find((item) => !handledQuestions.includes(item.toolCallId))
+
+  useEffect(() => {
+    setAnswer('')
+  }, [question?.toolCallId])
+
+  const respondToApproval = (approved: boolean, reason?: string) => {
+    if (!approval) return
+    setHandledApprovals((ids) => ids.includes(approval.id) ? ids : [...ids, approval.id])
+    addToolApprovalResponse(
+      reason === undefined
+        ? { id: approval.id, approved }
+        : { id: approval.id, approved, reason },
+    )
+  }
+
+  const submitAnswer = () => {
+    const text = answer.trim()
+    if (!question || !text) return
+    setHandledQuestions((ids) => [...ids, question.toolCallId])
+    setAnswer('')
+    addToolOutput({ tool: 'askUser', toolCallId: question.toolCallId, output: { answer: text } })
+  }
+
+  const dismissQuestion = () => {
+    if (!question) return
+    setHandledQuestions((ids) => [...ids, question.toolCallId])
+    setAnswer('')
+    // An unanswered client-side tool call would stall the loop; report it back.
+    addToolOutput({
+      tool: 'askUser',
+      toolCallId: question.toolCallId,
+      state: 'output-error',
+      errorText: 'Question dismissed by the user.',
+    })
+  }
+
+  const resetDecisionUi = () => {
+    setHandledApprovals([])
+    setHandledQuestions([])
+    setAnswer('')
+    setArtifactError(null)
+    setPreviewTabs([])
+    setActivePreviewId(null)
+  }
 
   const newChat = () => {
     stop()
@@ -150,6 +303,7 @@ export function Chat() {
     setAttachmentError(null)
     clearError()
     setSidebarOpen(false)
+    resetDecisionUi()
   }
 
   const restore = async (id: string, fromUrl = false, showLoading = false) => {
@@ -160,17 +314,23 @@ export function Chat() {
     try {
       const res = await fetch(`/api/chats/${id}`)
       if (!res.ok) throw new Error('Could not load conversation')
-      const chat = (await res.json()) as StoredChat
+      const chat = (await res.json()) as StoredChat & { workspace?: WorkspaceSummary[]; plan?: PlanStep[] }
       if (!Array.isArray(chat.messages)) throw new Error('Could not load conversation')
       setMessages(chat.messages)
       chatIdRef.current = id
       setActiveId(id)
+      resetDecisionUi()
       attachmentsRef.current = []
       setAttachments([])
       setAttachmentError(null)
       clearError()
       setHistoryError(null)
       follow(true)
+      // The plan already lives in restored tool parts; the workspace summary
+      // only seeds preview tabs, never a persistent file-tree panel.
+      if (Array.isArray(chat.workspace) && chat.workspace.length > 0) {
+        void seedPreviewTabs(id, chat.workspace)
+      }
     } catch (cause) {
       setHistoryError(cause instanceof Error ? cause.message : 'Could not load conversation')
       // A stale or deleted id in the address bar should not come back on refresh.
@@ -284,9 +444,61 @@ export function Chat() {
 
   const openPreview = (file: PreviewFile) => {
     if (!file.url.startsWith('data:')) return
-    const next = openTab(previewTabs, file)
-    setPreviewTabs(next.tabs)
-    setActivePreviewId(next.activeId)
+    // Functional update so restoring several workspace files cannot lose tabs.
+    setPreviewTabs((tabs) => openTab(tabs, file).tabs)
+    setActivePreviewId(file.id)
+  }
+
+  /** Bounded files from a restore summary become the same local data-URL tabs. */
+  const seedPreviewTabs = async (chatId: string, workspace: WorkspaceSummary[]) => {
+    const bounded = workspace
+      .filter((file) => typeof file.path === 'string' && file.path &&
+        typeof file.mediaType === 'string' &&
+        typeof file.size === 'number' && file.size <= MAX_FILE_BYTES)
+      .slice(0, MAX_FILES)
+    for (const file of bounded) {
+      if (chatIdRef.current !== chatId) return
+      try {
+        const data = await readWorkspaceDataUrl(chatId, file.path, file.mediaType)
+        if (chatIdRef.current !== chatId) return
+        openPreview({
+          id: file.path,
+          name: file.path.split('/').pop() ?? file.path,
+          mediaType: data.mediaType,
+          url: data.url,
+        })
+      } catch {
+        // One stale or oversized file must not fail the restore.
+      }
+    }
+  }
+
+  const openArtifact = async (artifact: ArtifactFile) => {
+    const chatId = chatIdRef.current
+    if (!chatId) return
+    try {
+      const data = await readWorkspaceDataUrl(chatId, artifact.id, artifact.mediaType)
+      setArtifactError(null)
+      openPreview({
+        id: artifact.id,
+        name: artifact.name,
+        mediaType: data.mediaType,
+        url: data.url,
+      })
+    } catch (cause) {
+      setArtifactError(cause instanceof Error ? cause.message : 'Could not open the file.')
+    }
+  }
+
+  const downloadArtifact = (artifact: ArtifactFile) => {
+    const chatId = chatIdRef.current
+    if (!chatId) return
+    const link = document.createElement('a')
+    link.href = `${workspaceRoute(chatId, artifact.id)}?download=1`
+    link.download = artifact.name
+    document.body.append(link)
+    link.click()
+    link.remove()
   }
 
   const closePreview = (id: string) => {
@@ -344,6 +556,67 @@ export function Chat() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void confirmDelete()}
       />
+      <Modal
+        open={approval !== undefined}
+        onClose={() => respondToApproval(false, 'Dismissed by the user.')}
+        title="Approve tool call"
+        description={`${approval?.tool ?? ''} needs your approval before it runs.`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => respondToApproval(false, 'Denied by the user.')}>
+              Deny
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => respondToApproval(true, 'Always allow')}>
+              Always allow
+            </Button>
+            <Button size="sm" onClick={() => respondToApproval(true)}>
+              Approve
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--mt-text-secondary)]">This tool wants to run with these inputs:</p>
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--mt-text-primary)]">
+          {describeInput(approval?.input)}
+        </pre>
+      </Modal>
+      <Modal
+        open={approval === undefined && question !== undefined}
+        onClose={dismissQuestion}
+        title="Assistant question"
+        description="Your answer continues the conversation."
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={dismissQuestion}>
+              Cancel
+            </Button>
+            <Button size="sm" disabled={!answer.trim()} onClick={submitAnswer}>
+              Send answer
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-[var(--mt-text-primary)]">{question?.question}</p>
+          <label htmlFor="ask-user-answer" className="text-xs text-[var(--mt-text-secondary)]">
+            Your answer
+          </label>
+          <input
+            id="ask-user-answer"
+            value={answer}
+            onChange={(event) => setAnswer(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                submitAnswer()
+              }
+            }}
+            className="w-full rounded-lg border border-[var(--mt-border-default)] bg-[var(--mt-bg-canvas)] px-2.5 py-1.5 text-sm text-[var(--mt-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--mt-border-strong)]"
+          />
+        </div>
+      </Modal>
       <div className="flex min-h-0 flex-1">
         <div className="hidden md:block">{sidebar}</div>
         <SlideOverDrawer
@@ -417,6 +690,8 @@ export function Chat() {
                               url: part.url,
                             })
                           }}
+                          onOpenArtifact={(artifact) => void openArtifact(artifact)}
+                          onDownloadArtifact={downloadArtifact}
                         />
                       </div>
                     ))}
@@ -438,6 +713,9 @@ export function Chat() {
             <div className="mx-auto w-full max-w-2xl px-4 pb-4">
               {attachmentError && (
                 <p role="alert" className="text-sm text-[var(--mt-status-danger)]">{attachmentError}</p>
+              )}
+              {artifactError && (
+                <p role="alert" className="text-sm text-[var(--mt-status-danger)]">{artifactError}</p>
               )}
               <PromptComposer
                 value={input}

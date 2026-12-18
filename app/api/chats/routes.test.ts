@@ -4,10 +4,15 @@ import type { UIMessage } from 'ai'
 const messages: UIMessage[] = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'A topic' }] },
 ]
+const CHAT_ID = '11111111-1111-4111-8111-111111111111'
+const OTHER_CHAT_ID = '22222222-2222-4222-8222-222222222222'
 
 let chatsRoute: typeof import('./route')
 let chatRoute: typeof import('./[id]/route')
+let filesRoute: typeof import('../workspaces/[chatId]/files/[...path]/route')
 let store: typeof import('../../../lib/history-store')
+let workspace: typeof import('../../../lib/agent/workspace')
+let run: typeof import('../../../lib/agent/run')
 let getDb: typeof import('../../../lib/db').getDb
 
 beforeEach(async () => {
@@ -15,7 +20,10 @@ beforeEach(async () => {
   vi.resetModules()
   chatsRoute = await import('./route')
   chatRoute = await import('./[id]/route')
+  filesRoute = await import('../workspaces/[chatId]/files/[...path]/route')
   store = await import('../../../lib/history-store')
+  workspace = await import('../../../lib/agent/workspace')
+  run = await import('../../../lib/agent/run')
   getDb = (await import('../../../lib/db')).getDb
 })
 
@@ -64,7 +72,34 @@ describe('GET /api/chats/[id]', () => {
 
     const res = await chatRoute.GET(request, ctx('c1'))
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ id: 'c1', title: 'A topic', messages })
+    expect(await res.json()).toEqual({ id: 'c1', title: 'A topic', messages, workspace: [], plan: [] })
+  })
+
+  it('returns workspace summary and plan on restore', async () => {
+    store.saveChat({ id: CHAT_ID, messages })
+    workspace.writeWorkspaceFile(CHAT_ID, {
+      path: 'notes/report.md',
+      content: 'A report',
+      mediaType: 'text/markdown',
+    })
+    run.writePlan(CHAT_ID, [{ id: 's1', label: 'Read the files', status: 'completed' }])
+
+    const res = await chatRoute.GET(request, ctx(CHAT_ID))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      id: CHAT_ID,
+      title: 'A topic',
+      messages,
+      workspace: [
+        {
+          path: 'notes/report.md',
+          mediaType: 'text/markdown',
+          size: Buffer.byteLength('A report', 'utf8'),
+          version: 1,
+        },
+      ],
+      plan: [{ id: 's1', label: 'Read the files', status: 'completed' }],
+    })
   })
 
   it('returns 404 for an unknown id', async () => {
@@ -91,6 +126,38 @@ describe('DELETE /api/chats/[id]', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true })
     expect((await chatRoute.GET(request, ctx('c1'))).status).toBe(404)
+  })
+
+  it('cascades agent rows for the deleted id and leaves the artifact route 404', async () => {
+    store.saveChat({ id: CHAT_ID, messages })
+    workspace.writeWorkspaceFile(CHAT_ID, {
+      path: 'notes/report.md', content: 'A report', mediaType: 'text/markdown',
+    })
+    workspace.snapshotWorkspace(CHAT_ID, 'u1')
+    run.writePlan(CHAT_ID, [{ id: 's1', label: 'Read the files', status: 'completed' }])
+    run.recordGrant(CHAT_ID, 'writeFile', 'notes/report.md')
+    workspace.writeWorkspaceFile(OTHER_CHAT_ID, {
+      path: 'notes/report.md', content: 'Another report', mediaType: 'text/markdown',
+    })
+    run.recordGrant(OTHER_CHAT_ID, 'writeFile', 'notes/report.md')
+
+    const res = await chatRoute.DELETE(request, ctx(CHAT_ID))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+
+    for (const table of ['workspace_files', 'workspace_snapshots', 'agent_runs', 'agent_grants']) {
+      expect(getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE chat_id = ?`).get(CHAT_ID))
+        .toEqual({ n: 0 })
+    }
+    const artifact = await filesRoute.GET(
+      new Request(`http://localhost/api/workspaces/${CHAT_ID}/files/notes/report.md`),
+      { params: Promise.resolve({ chatId: CHAT_ID, path: ['notes', 'report.md'] }) },
+    )
+    expect(artifact.status).toBe(404)
+    expect(workspace.listWorkspaceFiles(OTHER_CHAT_ID)).toHaveLength(1)
+    expect(run.listGrants(OTHER_CHAT_ID)).toEqual([
+      { chatId: OTHER_CHAT_ID, tool: 'writeFile', specifier: 'notes/report.md', scope: 'session' },
+    ])
   })
 
   it('returns 404 for an unknown id', async () => {

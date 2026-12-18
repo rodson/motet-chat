@@ -8,22 +8,37 @@ import type { ChatSummary } from '@/lib/history'
 import { MAX_FILE_BYTES } from '@/lib/attachments'
 import { Chat } from './chat'
 
-const { fetchMock, sendMessageMock, messagesMock } = vi.hoisted(() => ({
+const {
+  fetchMock,
+  sendMessageMock,
+  addToolApprovalResponseMock,
+  addToolOutputMock,
+  messagesMock,
+  useChatOptionsMock,
+} = vi.hoisted(() => ({
   fetchMock: vi.fn(),
   sendMessageMock: vi.fn(),
+  addToolApprovalResponseMock: vi.fn(),
+  addToolOutputMock: vi.fn(),
   messagesMock: { current: [] as unknown[] },
+  useChatOptionsMock: { current: undefined as unknown },
 }))
 
 vi.mock('@ai-sdk/react', () => ({
-  useChat: () => ({
-    messages: messagesMock.current,
-    sendMessage: sendMessageMock,
-    setMessages: vi.fn(),
-    status: 'ready',
-    stop: vi.fn(),
-    clearError: vi.fn(),
-    error: undefined,
-  }),
+  useChat: (options?: unknown) => {
+    useChatOptionsMock.current = options
+    return {
+      messages: messagesMock.current,
+      sendMessage: sendMessageMock,
+      addToolApprovalResponse: addToolApprovalResponseMock,
+      addToolOutput: addToolOutputMock,
+      setMessages: vi.fn(),
+      status: 'ready',
+      stop: vi.fn(),
+      clearError: vi.fn(),
+      error: undefined,
+    }
+  },
 }))
 
 vi.mock('motet-ui', async (importOriginal) => {
@@ -56,8 +71,11 @@ const response = (body: unknown) => ({ ok: true, json: async () => body }) as Re
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
   messagesMock.current = []
+  useChatOptionsMock.current = undefined
   fetchMock.mockReset()
   sendMessageMock.mockReset()
+  addToolApprovalResponseMock.mockReset()
+  addToolOutputMock.mockReset()
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
     if (url === '/api/chats') return response(history)
@@ -692,5 +710,270 @@ describe('Chat attachments', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Open 成绩表.xls' }))
     expect(await screen.findByTestId('preview-pane-wrapper')).toHaveAttribute('data-has-renderer', 'true')
+  })
+})
+
+describe('Agent harness wiring', () => {
+  const approval = (id: string, path: string, toolCallId: string) => ({
+    type: 'tool-writeFile',
+    toolCallId,
+    state: 'approval-requested',
+    input: { path, content: '# Report' },
+    approval: { id },
+  })
+  const askUserPart = (question = 'Which format?') => ({
+    type: 'tool-askUser',
+    toolCallId: 'ask-1',
+    state: 'input-available',
+    input: { question },
+  })
+  const assistant = (...parts: unknown[]) => ({ id: 'a1', role: 'assistant', parts })
+  const artifactPart = {
+    type: 'tool-writeFile',
+    toolCallId: 'write-1',
+    state: 'output-available',
+    input: { path: 'notes/report.md', content: '# Report' },
+    output: {
+      action: { type: 'write_file', path: 'notes/report.md' },
+      diff: { before: '', after: '# Report' },
+      artifact: { id: 'notes/report.md', name: 'report.md', mediaType: 'text/markdown', size: 9 },
+    },
+  }
+  const bytes = (text: string, contentType: string) =>
+    new Response(text, { headers: { 'content-type': contentType } })
+  const autoContinue = () =>
+    (useChatOptionsMock.current as { sendAutomaticallyWhen?: (options: { messages: unknown[] }) => boolean } | undefined)
+      ?.sendAutomaticallyWhen
+
+  it('asks before a write tool call and approves it', async () => {
+    messagesMock.current = [assistant(approval('approval-1', 'notes/report.md', 'call-1'))]
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Approve tool call' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveTextContent('writeFile')
+    expect(dialog).toHaveTextContent('notes/report.md')
+    expect(dialog.className).toContain('max-w-sm')
+    expect(within(dialog).getByRole('button', { name: 'Deny' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Always allow' })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }))
+    expect(addToolApprovalResponseMock).toHaveBeenCalledWith({ id: 'approval-1', approved: true })
+    expect(screen.queryByRole('dialog', { name: 'Approve tool call' })).toBeNull()
+  })
+
+  it('sends the Always allow reason only from that button', async () => {
+    messagesMock.current = [assistant(
+      approval('approval-1', 'notes/one.md', 'call-1'),
+      approval('approval-2', 'notes/two.md', 'call-2'),
+    )]
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    const first = await screen.findByRole('dialog', { name: 'Approve tool call' })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    await user.click(within(first).getByRole('button', { name: 'Approve' }))
+    expect(addToolApprovalResponseMock.mock.calls[0]?.[0]).toEqual({ id: 'approval-1', approved: true })
+    expect(addToolApprovalResponseMock.mock.calls[0]?.[0]).not.toHaveProperty('reason')
+
+    const second = await screen.findByRole('dialog', { name: 'Approve tool call' })
+    expect(second).toHaveTextContent('notes/two.md')
+    await user.click(within(second).getByRole('button', { name: 'Always allow' }))
+    expect(addToolApprovalResponseMock.mock.calls[1]?.[0]).toEqual({
+      id: 'approval-2',
+      approved: true,
+      reason: 'Always allow',
+    })
+  })
+
+  it('denying or closing the dialog denies and keeps the conversation usable', async () => {
+    messagesMock.current = [assistant(
+      approval('approval-1', 'notes/one.md', 'call-1'),
+      approval('approval-2', 'notes/two.md', 'call-2'),
+      approval('approval-3', 'notes/three.md', 'call-3'),
+    )]
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    await user.click(within(await screen.findByRole('dialog', { name: 'Approve tool call' }))
+      .getByRole('button', { name: 'Deny' }))
+    expect(addToolApprovalResponseMock.mock.calls[0]?.[0]).toEqual({
+      id: 'approval-1',
+      approved: false,
+      reason: expect.stringMatching(/denied/i),
+    })
+
+    const second = await screen.findByRole('dialog', { name: 'Approve tool call' })
+    expect(second).toHaveTextContent('notes/two.md')
+    await user.keyboard('{Escape}')
+    expect(addToolApprovalResponseMock.mock.calls[1]?.[0]).toEqual({
+      id: 'approval-2',
+      approved: false,
+      reason: expect.stringMatching(/dismissed|denied/i),
+    })
+
+    const third = await screen.findByRole('dialog', { name: 'Approve tool call' })
+    expect(third).toHaveTextContent('notes/three.md')
+    fireEvent.mouseDown(third.parentElement as HTMLElement)
+    expect(addToolApprovalResponseMock.mock.calls[2]?.[0]).toEqual({
+      id: 'approval-3',
+      approved: false,
+      reason: expect.stringMatching(/dismissed|denied/i),
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Approve tool call' })).toBeNull())
+
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}')
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      { text: 'hello' },
+      expect.objectContaining({ body: expect.objectContaining({ model: 'deepseek-flash' }) }),
+    )
+  })
+
+  it('answers askUser through addToolOutput', async () => {
+    messagesMock.current = [assistant(askUserPart())]
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Assistant question' })
+    expect(dialog).toHaveTextContent('Which format?')
+    await user.type(within(dialog).getByRole('textbox', { name: 'Your answer' }), 'Markdown')
+    await user.click(within(dialog).getByRole('button', { name: 'Send answer' }))
+
+    expect(addToolOutputMock).toHaveBeenCalledWith({
+      tool: 'askUser',
+      toolCallId: 'ask-1',
+      output: { answer: 'Markdown' },
+    })
+    expect(screen.queryByRole('dialog', { name: 'Assistant question' })).toBeNull()
+  })
+
+  it('serializes decisions when an approval and a question are both pending', async () => {
+    messagesMock.current = [assistant(approval('approval-1', 'notes/one.md', 'call-1'), askUserPart())]
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    expect(await screen.findByRole('dialog', { name: 'Approve tool call' })).toBeInTheDocument()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryByRole('dialog', { name: 'Assistant question' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(await screen.findByRole('dialog', { name: 'Assistant question' })).toHaveTextContent('Which format?')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  })
+
+  it('auto-continues only when both helpers are satisfied', () => {
+    render(<Chat />)
+    const predicate = autoContinue()
+    expect(typeof predicate).toBe('function')
+
+    const responded = {
+      type: 'tool-writeFile',
+      toolCallId: 'call-2',
+      state: 'approval-responded',
+      input: { path: 'notes/two.md' },
+      approval: { id: 'approval-2', approved: true },
+      providerExecuted: true,
+    }
+    const answered = {
+      ...askUserPart(),
+      state: 'output-available',
+      output: { answer: 'Markdown' },
+    }
+    // Each helper alone is a documented auto-submit pattern; OR resumes either
+    // an approval turn or a client-side tool (askUser) turn.
+    expect(predicate?.({ messages: [] })).toBe(false)
+    expect(predicate?.({ messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] })).toBe(false)
+    expect(predicate?.({ messages: [assistant({ type: 'text', text: 'Done', state: 'done' })] })).toBe(false)
+    expect(predicate?.({ messages: [assistant(approval('approval-2', 'notes/two.md', 'call-2'), askUserPart())] })).toBe(false)
+    expect(predicate?.({ messages: [assistant({ ...responded, providerExecuted: false })] })).toBe(true)
+    expect(predicate?.({ messages: [assistant(answered)] })).toBe(true)
+    expect(predicate?.({ messages: [assistant(responded)] })).toBe(true)
+    expect(predicate?.({ messages: [assistant(responded, answered)] })).toBe(true)
+  })
+
+  it('opens and downloads an artifact through the workspace route', async () => {
+    window.history.replaceState(null, '', `/?chat=${urlChatId}`)
+    messagesMock.current = [assistant(artifactPart)]
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
+      if (url === '/api/chats') return response(history)
+      if (url === `/api/chats/${urlChatId}`) return response({ messages: [], workspace: [], plan: [] })
+      if (url === `/api/workspaces/${urlChatId}/files/notes/report.md`) return bytes('# Report', 'text/markdown')
+      return response({})
+    })
+    const anchors: Array<{ href: string; download: string }> = []
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      anchors.push({ href: this.href, download: this.download })
+    })
+    try {
+      const user = userEvent.setup()
+      render(<Chat />)
+      await user.click(await screen.findByRole('button', { name: 'Open report.md' }))
+
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) =>
+        url === `/api/workspaces/${urlChatId}/files/notes/report.md`)).toBe(true))
+      expect(await screen.findByRole('tab', { name: 'report.md' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('tabpanel')).toHaveTextContent('# Report')
+      expect(document.body.innerHTML).not.toContain('src="/api/workspaces/')
+
+      await user.click(screen.getByRole('button', { name: 'Download report.md' }))
+      expect(anchors).toEqual([{
+        href: `${window.location.origin}/api/workspaces/${urlChatId}/files/notes/report.md?download=1`,
+        download: 'report.md',
+      }])
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('download=1'))).toBe(false)
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('seeds preview tabs from the restore summary', async () => {
+    window.history.replaceState(null, '', `/?chat=${urlChatId}`)
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/models') return response({ available: ['deepseek-flash'], webSearch: false })
+      if (url === '/api/chats') return response(history)
+      if (url === `/api/chats/${urlChatId}`) return response({
+        messages: [],
+        workspace: [
+          { path: 'notes/report.md', mediaType: 'text/markdown', size: 9, version: 1 },
+          { path: 'notes/second.txt', mediaType: 'text/plain', size: 3, version: 1 },
+          { path: 'huge.txt', mediaType: 'text/plain', size: MAX_FILE_BYTES + 1, version: 1 },
+        ],
+        plan: [{ id: 's1', label: 'Read files', status: 'completed' }],
+      })
+      if (url === `/api/workspaces/${urlChatId}/files/notes/report.md`) return bytes('# Report', 'text/markdown')
+      if (url === `/api/workspaces/${urlChatId}/files/notes/second.txt`) return bytes('second', 'text/plain')
+      return response({})
+    })
+    render(<Chat />)
+
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2))
+    expect(screen.getByRole('tab', { name: 'report.md' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'second.txt' })).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('second')
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('huge.txt'))).toBe(false)
+    expect(document.body.innerHTML).not.toContain('src="/api/workspaces/')
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(screen.queryByRole('heading', { name: /workspace files/i })).toBeNull()
+  })
+
+  it('keeps existing composer props and send body unchanged', async () => {
+    const user = userEvent.setup()
+    render(<Chat />)
+
+    const trigger = await screen.findByRole('button', { name: /DeepSeek Flash/ })
+    expect(document.querySelector('.motet-chat-composer')).toContainElement(trigger)
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Think' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled()
+
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}')
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      { text: 'hello' },
+      expect.objectContaining({
+        body: { chatId: expect.any(String), model: 'deepseek-flash', think: true, web: false },
+      }),
+    )
   })
 })

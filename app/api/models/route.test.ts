@@ -10,6 +10,17 @@ const KEYS = [
   'TAVILY_API_KEY',
 ] as const
 
+// Registry order, minus the web-gated tool at the end.
+const WORKSPACE_CAPABILITIES = [
+  'listFiles',
+  'readFile',
+  'writeFile',
+  'editFile',
+  'grepFiles',
+  'updatePlan',
+  'askUser',
+]
+
 let route: typeof import('./route')
 
 beforeEach(async () => {
@@ -19,6 +30,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  vi.doUnmock('../../../lib/agent/tools')
   vi.unstubAllEnvs()
 })
 
@@ -32,24 +44,64 @@ describe('GET /api/models', () => {
     expect(await res.json()).toEqual({
       available: ['deepseek-flash', 'deepseek-v4-pro', 'kimi-k3'],
       webSearch: false,
+      capabilities: WORKSPACE_CAPABILITIES,
     })
   })
 
   it('reports no models and no web search without keys', async () => {
-    expect(await route.GET().json()).toEqual({ available: [], webSearch: false })
+    expect(await route.GET().json()).toEqual({
+      available: [],
+      webSearch: false,
+      capabilities: WORKSPACE_CAPABILITIES,
+    })
   })
 
   it('reports web search as unavailable when another provider is configured', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-test')
 
-    expect(await route.GET().json()).toEqual({ available: ['gpt-5.6'], webSearch: false })
+    expect(await route.GET().json()).toEqual({
+      available: ['gpt-5.6'],
+      webSearch: false,
+      capabilities: WORKSPACE_CAPABILITIES,
+    })
   })
 
   it('reports web search only from the Tavily key', async () => {
     vi.stubEnv('TAVILY_API_KEY', 'tvly-test')
-    expect(await route.GET().json()).toEqual({ available: [], webSearch: true })
+    expect(await route.GET().json()).toEqual({
+      available: [],
+      webSearch: true,
+      capabilities: [...WORKSPACE_CAPABILITIES, 'webSearch'],
+    })
 
     vi.stubEnv('OPENAI_API_KEY', 'sk-test')
-    expect(await route.GET().json()).toEqual({ available: ['gpt-5.6'], webSearch: true })
+    expect(await route.GET().json()).toEqual({
+      available: ['gpt-5.6'],
+      webSearch: true,
+      capabilities: [...WORKSPACE_CAPABILITIES, 'webSearch'],
+    })
+  })
+
+  it('reports capabilities gated by env', async () => {
+    expect((await route.GET().json()).capabilities).toEqual(WORKSPACE_CAPABILITIES)
+
+    vi.stubEnv('TAVILY_API_KEY', 'tvly-test')
+    expect((await route.GET().json()).capabilities).toEqual([...WORKSPACE_CAPABILITIES, 'webSearch'])
+  })
+
+  it('drops capabilities whose required key env is missing', async () => {
+    vi.doMock('../../../lib/agent/tools', () => ({
+      TOOL_REGISTRATIONS: [
+        { id: 'listFiles' },
+        { id: 'keyedTool', requires: { keyEnv: 'OPENAI_API_KEY' } },
+      ],
+    }))
+    vi.resetModules()
+    const mocked = await import('./route')
+
+    expect((await mocked.GET().json()).capabilities).toEqual(['listFiles'])
+
+    vi.stubEnv('OPENAI_API_KEY', 'sk-test')
+    expect((await mocked.GET().json()).capabilities).toEqual(['listFiles', 'keyedTool'])
   })
 })

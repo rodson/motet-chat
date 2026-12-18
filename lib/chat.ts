@@ -1,5 +1,5 @@
 import { getToolName, type DynamicToolUIPart, type ToolUIPart, type UIMessage } from 'ai'
-import type { CitationSource, ProcessStep } from 'motet-ui'
+import type { ArtifactFile, ChatMessagePart, CitationSource, PlanStep, ProcessStep } from 'motet-ui'
 import { toMotetParts as fromUIMessage, type MotetPartRules, type ToolPartMapping } from 'motet-ui/ai-sdk'
 
 export { MODELS, resolveModel } from './models'
@@ -122,6 +122,56 @@ function toolSources(part: ToolUIPart | DynamicToolUIPart): CitationSource[] {
   return sources
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The agent's updatePlan tool caps its input at 20 steps; keep only well-formed ones. */
+const MAX_PLAN_STEPS = 20
+const PLAN_STATUSES = new Set<PlanStep['status']>(['pending', 'in_progress', 'completed'])
+
+function readPlanSteps(value: unknown): PlanStep[] {
+  if (!Array.isArray(value)) return []
+  const steps: PlanStep[] = []
+  for (const item of value.slice(0, MAX_PLAN_STEPS)) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.label !== 'string') continue
+    if (!PLAN_STATUSES.has(item.status as PlanStep['status'])) continue
+    steps.push({ id: item.id, label: item.label, status: item.status as PlanStep['status'] })
+  }
+  return steps
+}
+
+/** A write result is only renderable with the bounded diff that came with it. */
+function readArtifact(value: unknown, diff: unknown): ArtifactFile | undefined {
+  if (!isRecord(value) || !isRecord(diff)) return undefined
+  const { id, name, mediaType, size } = value
+  if (typeof id !== 'string' || typeof name !== 'string' || typeof mediaType !== 'string') return undefined
+  if (typeof diff.before !== 'string' || typeof diff.after !== 'string') return undefined
+  return {
+    id,
+    name,
+    mediaType,
+    ...(typeof size === 'number' && Number.isFinite(size) && size >= 0 ? { size } : {}),
+    diff: { before: diff.before, after: diff.after },
+  }
+}
+
+/** Extra parts only the agent's updatePlan / write_file outputs declare; the adapter merges them. */
+function toolParts(part: ToolUIPart | DynamicToolUIPart): ChatMessagePart[] {
+  if (part.state !== 'output-available') return []
+  const output = part.output as unknown
+  if (!isRecord(output) || !isRecord(output.action)) return []
+  if (output.action.type === 'update_plan') {
+    const steps = isRecord(output.plan) ? readPlanSteps(output.plan.steps) : []
+    return steps.length > 0 ? [{ type: 'plan', steps }] : []
+  }
+  if (output.action.type === 'write_file') {
+    const artifact = readArtifact(output.artifact, output.diff)
+    return artifact ? [{ type: 'artifact', artifacts: [artifact] }] : []
+  }
+  return []
+}
+
 /**
  * This app's content policy for the library's `motet-ui/ai-sdk` adapter: how a
  * step reads, which text answers the turn, and where citations come from.
@@ -129,7 +179,7 @@ function toolSources(part: ToolUIPart | DynamicToolUIPart): CitationSource[] {
  */
 const chatPartRules: MotetPartRules = {
   reasoning: thinkingStep,
-  tool: (part): ToolPartMapping => ({ steps: toolSteps(part), sources: toolSources(part) }),
+  tool: (part): ToolPartMapping => ({ steps: toolSteps(part), sources: toolSources(part), parts: toolParts(part) }),
   answer: (texts) => texts.reduce((last, text, index) => (text.trim() !== '' ? index : last), -1),
   url: cleanUrl,
   duration: readDuration,

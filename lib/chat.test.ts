@@ -28,6 +28,24 @@ const tavily = (queries: string[] = ['nba']) => ({
   output: { action: { type: 'search', queries }, results: [] },
 })
 
+const planSteps = [
+  { id: 's1', label: 'Read the file', status: 'completed' },
+  { id: 's2', label: 'Write the fix', status: 'in_progress' },
+  { id: 's3', label: 'Verify', status: 'pending' },
+] as const
+
+const updatePlan = (steps: unknown = planSteps, toolCallId = 'p1') => ({
+  type: 'tool-updatePlan', toolCallId, state: 'output-available', input: { steps },
+  output: { action: { type: 'update_plan' }, plan: { steps } },
+})
+
+const artifact = { id: 'src/app.ts', name: 'app.ts', mediaType: 'text/plain', size: 42 }
+const diff = { before: 'const a = 1', after: 'const a = 2' }
+
+const write = (output: unknown = { action: { type: 'write_file', path: artifact.id }, diff, artifact }, toolCallId = 'w1') => ({
+  type: 'tool-writeFile', toolCallId, state: 'output-available', input: {}, output,
+})
+
 describe('toMotetParts', () => {
   it('keeps a user message as its text parts', () => {
     const user = { id: 'u1', role: 'user', parts: [text('one'), text('two')] } as unknown as UIMessage
@@ -277,6 +295,100 @@ describe('Tavily tool parts', () => {
     expect(stepsOf([tavily(), text('Answer.')])).toEqual([
       { id: 'c9-q0', kind: 'search', label: 'Searched the web: nba' },
     ])
+  })
+})
+
+describe('plan and artifact tool results', () => {
+  it('maps an updatePlan result to a plan part', () => {
+    const parts = toMotetParts(message([updatePlan(), text('On it.')]))
+    expect(parts.map((part) => part.type)).toEqual(['plan', 'process', 'text'])
+    expect(parts[0]).toEqual({ type: 'plan', steps: planSteps })
+  })
+
+  it('maps a write result with diff to an artifact part', () => {
+    const parts = toMotetParts(message([write(), text('Written.')]))
+    expect(parts.map((part) => part.type)).toEqual(['artifact', 'process', 'text'])
+    expect(parts[0]).toEqual({ type: 'artifact', artifacts: [{ ...artifact, diff }] })
+  })
+
+  it('leaves a webSearch turn without plan or artifact parts', () => {
+    const parts = toMotetParts(message([
+      tavily(), search(['x']), text('Answer.'),
+      { type: 'source-url', sourceId: 's1', url: 'https://x.test/p', title: 'X' },
+    ]))
+    expect(parts.map((part) => part.type)).toEqual(['process', 'text', 'sources'])
+    expect(parts.some((part) => part.type === 'plan' || part.type === 'artifact')).toBe(false)
+  })
+
+  it('keeps existing steps sources and process assembly', () => {
+    const parts = toMotetParts(message([
+      reasoning('Look'), updatePlan(), write(),
+      { ...tavily(), output: { action: { type: 'search', queries: ['nba'] }, results: [{ title: 'Scores', url: 'https://espn.test/nba' }] } },
+      text('Done.'),
+    ], { durationSeconds: 3 }))
+    expect(parts.map((part) => part.type)).toEqual(['plan', 'artifact', 'process', 'text', 'sources'])
+    expect(parts[0]).toEqual({ type: 'plan', steps: planSteps })
+    expect(parts[1]).toEqual({ type: 'artifact', artifacts: [{ ...artifact, diff }] })
+    const process = parts.find((part) => part.type === 'process')
+    expect(process).toMatchObject({ type: 'process', status: 'done', durationSeconds: 3 })
+    const rows = process?.type === 'process' ? process.steps.map((step) => [step.id, step.label]) : undefined
+    expect(rows).toEqual([
+      ['r1', 'Thought: Look'],
+      ['p1', 'Ran updatePlan'],
+      ['w1', 'Ran writeFile'],
+      ['c9-q0', 'Searched the web: nba'],
+    ])
+    expect(parts.at(-1)).toEqual({
+      type: 'sources', sources: [{ id: 'https://espn.test/nba', title: 'Scores', url: 'https://espn.test/nba' }],
+    })
+  })
+
+  it('merges repeated artifact results by id with the latest one winning', () => {
+    const parts = toMotetParts(message([
+      updatePlan([{ id: 's1', label: 'Read', status: 'pending' }]),
+      updatePlan([{ id: 's1', label: 'Read', status: 'completed' }], 'p2'),
+      write(),
+      write({ action: { type: 'write_file', path: artifact.id }, diff: { before: 'const a = 2', after: 'const a = 3' }, artifact }, 'w2'),
+    ]))
+    expect(parts[0]).toEqual({ type: 'plan', steps: [{ id: 's1', label: 'Read', status: 'completed' }] })
+    expect(parts[1]).toEqual({
+      type: 'artifact',
+      artifacts: [{ ...artifact, diff: { before: 'const a = 2', after: 'const a = 3' } }],
+    })
+  })
+
+  it('lets a later updatePlan snapshot remove and replace steps', () => {
+    const parts = toMotetParts(message([
+      updatePlan([{ id: 's1', label: 'Read', status: 'completed' }, { id: 's2', label: 'Write', status: 'pending' }]),
+      write(),
+      updatePlan([
+        { id: 's1', label: 'Read again', status: 'in_progress' },
+        { id: 's3', label: 'Verify', status: 'pending' },
+      ], 'p2'),
+    ]))
+    expect(parts[0]).toEqual({
+      type: 'plan',
+      steps: [
+        { id: 's1', label: 'Read again', status: 'in_progress' },
+        { id: 's3', label: 'Verify', status: 'pending' },
+      ],
+    })
+    expect(parts[1]).toEqual({ type: 'artifact', artifacts: [{ ...artifact, diff }] })
+  })
+
+  it('skips malformed or incomplete outputs rather than throwing', () => {
+    const malformed = [
+      { ...updatePlan(), state: 'output-error' },
+      updatePlan([{ id: 's1', label: 'Read' }, null, 'oops']),
+      updatePlan('not an array'),
+      write({ action: { type: 'search', queries: ['x'] }, diff, artifact }),
+      write({ action: { type: 'write_file', path: artifact.id }, diff, artifact: { ...artifact, mediaType: 42 } }),
+      write({ action: { type: 'write_file', path: artifact.id }, diff: { before: 1, after: 'x' }, artifact }),
+      { type: 'dynamic-tool', toolName: 'lookup', toolCallId: 'x1', state: 'output-available', input: {}, output: { ok: true } },
+    ]
+    const parts = toMotetParts(message([...malformed, text('Still here.')]))
+    expect(parts.some((part) => part.type === 'plan' || part.type === 'artifact')).toBe(false)
+    expect(parts.at(-1)).toEqual({ type: 'text', text: 'Still here.' })
   })
 })
 
