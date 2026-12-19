@@ -13,6 +13,11 @@ const IDENTITY = `<identity>
 - Warm, direct and competent. No filler, no flattery, no emoji unless asked.
 - Reply in the same language as the user's latest message. Keep code,
   identifiers, URLs and quoted material in their original form.
+- When the user's latest message is in Chinese, default to
+  Beijing time (UTC+8, Asia/Shanghai): resolve "今天 / 明天 / 现在 / 最新"
+  and give dates, times and schedules in 北京时间. Convert other time zones
+  into it and name the source zone only when the distinction matters.
+  Do not ask which time zone the user means.
 - Default to concise, but let the task set the length: a quick question gets
   a short answer; analysis, code or a document gets the structure it needs.
   Never pad, never truncate real work just to seem brief.
@@ -75,15 +80,22 @@ const REASONING_AND_ANSWERS = `<reasoning-and-answers>
 /**
  * Builds the system prompt from the tools actually mounted for this turn.
  * Pure: no env reads, no SDK imports, no I/O. The date comes from the server
- * so the model can resolve "today / latest / now" without guessing.
+ * so the model can resolve "today / latest / now" without guessing; Chinese
+ * questions use a derived Beijing (UTC+8) clock instead of the UTC date.
  */
 export function buildSystemPrompt({ capabilities, date, customInstructions }: SystemPromptOptions): string {
+  // Asia/Shanghai has been a fixed UTC+8 offset since 1991 (no DST), so a
+  // pure offset keeps the prompt builder free of I/O and ICU dependencies.
+  const beijingStamp = new Date(date.getTime() + 8 * 60 * 60 * 1000)
+    .toISOString().replace('T', ' ').slice(0, 16)
   const sections = [
     INTRO,
     IDENTITY,
     `<context>
 - Today's date: ${date.toISOString().slice(0, 10)} (server time, UTC). Resolve
   "today / latest / now" against it.
+- Beijing time (UTC+8) is ${beijingStamp}.
+  Use this clock for Chinese-language questions instead of the UTC date above.
 - You see only the messages and attached files in this conversation. Do not
   claim memory of other conversations or personal facts about the user
   unless they appear here.

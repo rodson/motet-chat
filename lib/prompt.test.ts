@@ -77,6 +77,25 @@ describe('buildSystemPrompt', () => {
     expect(nextDay).not.toContain('2026-12-18')
   })
 
+  it('defaults Chinese questions to a server-derived Beijing clock', () => {
+    const text = prompt()
+    const context = block(text, 'context')[0]
+    const identity = block(text, 'identity')[0]
+
+    expect(context).toMatch(/Beijing time \(UTC\+8\)/i)
+    expect(context).toContain('2026-12-18 17:34')
+    expect(context).toMatch(/Chinese-language questions/i)
+    expect(identity).toMatch(/in Chinese/i)
+    expect(identity).toMatch(/Beijing time \(UTC\+8/i)
+    expect(identity).toMatch(/今天|latest message is in Chinese/i)
+    expect(identity).toMatch(/convert/i)
+    expect(identity).toMatch(/do not ask which time zone/i)
+
+    // UTC+8 rolls the date over before the UTC date does.
+    const afterMidnight = block(prompt({ date: new Date('2026-12-18T17:00:00Z') }), 'context')[0]
+    expect(afterMidnight).toContain('2026-12-19 01:00')
+  })
+
   it('keeps the static guardrails', () => {
     for (const text of [prompt(), prompt({ capabilities: [] })]) {
       expect(text).toMatch(/same language as the user/i)

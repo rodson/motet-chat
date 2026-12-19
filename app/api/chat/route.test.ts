@@ -256,6 +256,15 @@ describe('POST /api/chat persistence', () => {
     expect(options.system).toContain('<capabilities>')
   })
 
+  it('passes the Beijing-time default for Chinese questions to the model', async () => {
+    vi.stubEnv('MOONSHOT_API_KEY', 'sk-test')
+    await route.POST(post({ chatId, messages, model: 'kimi-k3' }))
+
+    const { system } = streamOptions()
+    expect(system).toContain('Beijing time (UTC+8)')
+    expect(system).toMatch(/in Chinese, default to/)
+  })
+
   it('attaches active tools and generated capabilities with a Tavily key', async () => {
     const res = await route.POST(post({ chatId, messages, web: true }))
 
